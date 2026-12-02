@@ -26,6 +26,10 @@ _LOCAL_DEV_CALLBACK_URLS = (
     "http://localhost:5174/callback",
     "http://127.0.0.1:5174/",
     "http://127.0.0.1:5174/callback",
+    "http://localhost:3000/",
+    "http://localhost:3000/account/callback",
+    "http://127.0.0.1:3000/",
+    "http://127.0.0.1:3000/account/callback",
 )
 _LOCAL_DEV_LOGOUT_URLS = (
     "http://localhost:5173/",
@@ -36,6 +40,10 @@ _LOCAL_DEV_LOGOUT_URLS = (
     "http://localhost:5174/login",
     "http://127.0.0.1:5174/",
     "http://127.0.0.1:5174/login",
+    "http://localhost:3000/",
+    "http://localhost:3000/account",
+    "http://127.0.0.1:3000/",
+    "http://127.0.0.1:3000/account",
 )
 
 _SUPPORTED = {
