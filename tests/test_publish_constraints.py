@@ -9,6 +9,7 @@ from renglo_ops.release.publish_constraints import (
     _scrub,
     _write_python_lock,
     console_lock_from_published,
+    lock_existing_version,
     merge_lock_pins,
     peer_constraints_dest,
     python_lock_text,
@@ -106,6 +107,32 @@ placement:
     assert found[0]["npm_scopes"] == ["@skbrk"]
     assert found[1]["npm_scopes"] == ["@renglo"]
     assert found[1]["domain_owner"] == "339713094352"
+
+
+def test_lock_existing_version_rewrites_stale_first_party_pins(tmp_path: Path) -> None:
+    bom = tmp_path / "bom" / "v0.0.2.json"
+    bom.parent.mkdir()
+    bom.write_text(
+        json.dumps({"version": "v0.0.2", "python": {"renglo-lib": "0.0.21", "renglo-api": "0.0.20"}}),
+        encoding="utf-8",
+    )
+    stale = tmp_path / "constraints" / "v0.0.2.txt"
+    stale.parent.mkdir()
+    stale.write_text("renglo-lib==0.0.21rc2\nrenglo-api==0.0.20rc1\n", encoding="utf-8")
+
+    def resolve(requirements, extra_args, secrets):
+        assert "renglo-lib==0.0.21" in requirements
+        assert "renglo-api==0.0.20" in requirements
+        assert secrets == []
+        return "flask==3.1.0\nrenglo-lib==0.0.21rc2\n"
+
+    notes = lock_existing_version(tmp_path, "0.0.2", resolve=resolve)
+    text = stale.read_text(encoding="utf-8")
+    assert "wrote constraints/v0.0.2.txt" in notes
+    assert "renglo-lib==0.0.21" in text
+    assert "renglo-api==0.0.20" in text
+    assert "rc" not in text
+    assert "flask==3.1.0" in text
 
 
 def test_console_lock_requires_the_host_package(tmp_path: Path) -> None:

@@ -296,6 +296,108 @@ def _write_python_lock(
     return dest
 
 
+def lock_existing_version(
+    bom_root: Path,
+    version: str,
+    *,
+    tenant: Tenant | None = None,
+    codeartifact: Any = None,
+    account_id: str = "",
+    resolve: Resolve | None = None,
+) -> list[str]:
+    """Rewrite the dependency locks for one BOM version already on disk.
+
+    The pin files stay as they are. ``git convoy bom`` calls this after it
+    changes those pins, so the image build does not keep an older lock.
+    """
+    bom_root = Path(bom_root)
+    pin = str(version).strip()
+    if pin.startswith("v"):
+        pin = pin[1:]
+    if pin.endswith(".json"):
+        pin = pin[: -len(".json")]
+    stem = f"v{pin}"
+    hub = bom_root / "bom" / f"{stem}.json"
+    if not hub.is_file():
+        raise RengloOpsError(f"missing {hub}")
+    if resolve is None or codeartifact is not None:
+        if tenant is None:
+            from renglo_ops.model.tenant import load_tenant
+
+            tenant = load_tenant(bom_root / "renglo.yaml")
+        if codeartifact is None:
+            codeartifact, account_id = _codeartifact_client(bom_root)
+        indexes, npmrc, secrets = _registry_auth(tenant, codeartifact, account_id)
+    else:
+        indexes, npmrc, secrets = [], "", []
+    extra_args = ["--index-url", PYPI]
+    for url in indexes:
+        extra_args.extend(["--extra-index-url", url])
+    notes: list[str] = []
+    written = _write_python_lock(
+        hub,
+        extra_args=extra_args,
+        secrets=secrets,
+        resolve=resolve,
+    )
+    if written is not None:
+        notes.append(f"wrote {written.relative_to(bom_root).as_posix()}")
+    peers_root = bom_root / "peers_bom"
+    if peers_root.is_dir():
+        for peer_dir in sorted(path for path in peers_root.iterdir() if path.is_dir()):
+            peer_bom = peer_dir / f"{stem}.json"
+            if not peer_bom.is_file():
+                continue
+            text = python_lock_text(
+                peer_bom,
+                extra_args=extra_args,
+                secrets=secrets,
+                also=["setuptools>=40.8.0", "wheel"],
+                resolve=resolve,
+            )
+            if not text:
+                continue
+            if any(secret and secret in text for secret in secrets):
+                raise RengloOpsError("python lock contained a registry token and was not written")
+            dest = peer_constraints_dest(bom_root, peer_dir.name, peer_bom)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text, encoding="utf-8")
+            notes.append(f"wrote {dest.relative_to(bom_root).as_posix()}")
+    console = bom_root / "console_bom" / f"{stem}.json"
+    if console.is_file() and package_pins(load_bom(console), "npm"):
+        if not npmrc and resolve is None:
+            raise RengloOpsError(f"{console.name} has npm pins and no registry login")
+        if npmrc:
+            locked = console_lock_from_published(console, npmrc_text=npmrc, secrets=secrets)
+            if locked is not None:
+                notes.append(f"wrote {locked.relative_to(bom_root).as_posix()}")
+    if not notes:
+        raise RengloOpsError(f"{hub.name} produced no dependency lock")
+    return notes
+
+
+def _codeartifact_client(bom_root: Path) -> tuple[Any, str]:
+    """CodeArtifact client and account from the workspace AWS profile."""
+    import os
+
+    import boto3
+
+    from renglo_ops.model.local import find_local, load_local
+
+    local_path = find_local(bom_root)
+    local = load_local(local_path) if local_path else None
+    profile = os.environ.get("AWS_PROFILE", "").strip() or (local.profile if local else "")
+    region = os.environ.get("AWS_REGION", "").strip() or (local.region if local else "")
+    if not profile:
+        raise RengloOpsError(
+            "An AWS profile is required to write the dependency lock. "
+            "Set it in .renglo/local.yaml."
+        )
+    session = boto3.Session(profile_name=profile, region_name=region or None)
+    account = session.client("sts").get_caller_identity()["Account"]
+    return session.client("codeartifact"), str(account)
+
+
 def publish_bom_constraints(
     bom_root: Path,
     written: dict[str, Any],

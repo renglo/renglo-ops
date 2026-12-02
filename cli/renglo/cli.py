@@ -1104,6 +1104,12 @@ def main(argv: list[str] | None = None) -> int:
     bom_setup.add_argument("--bom", default="", help="BOM repo root (default: resolved tenant)")
     bom_setup.add_argument("--dry-run", action="store_true")
     bom_setup.add_argument("--force", action="store_true", help="Replace pin files that already exist")
+    bom_lock = bom_sub.add_parser(
+        "lock",
+        help="Rewrite constraints for one BOM version without changing its pins",
+    )
+    bom_lock.add_argument("--bom", default="", help="BOM repo root (default: resolved tenant)")
+    bom_lock.add_argument("--version", default="", help="BOM version (default: release.bom)")
 
     registry = sub.add_parser("registry")
     registry_sub = registry.add_subparsers(dest="registry_cmd")
@@ -1171,6 +1177,26 @@ def main(argv: list[str] | None = None) -> int:
                 bom_root,
                 dry_run=args.dry_run,
                 force=args.force,
+                codeartifact=session.client("codeartifact"),
+                account_id=str(account),
+            ):
+                print(line)
+            return 0
+        if args.cmd == "bom" and args.bom_cmd == "lock":
+            from renglo.bom_workflows import resolve_bom_root
+            from renglo_ops.model.tenant import load_tenant
+            from renglo_ops.release.publish_constraints import lock_existing_version
+
+            bom_root = resolve_bom_root(Path.cwd(), args.bom)
+            version = (args.version or "").strip() or load_tenant(bom_root / "renglo.yaml").release_bom
+            if not version:
+                raise RengloOpsError("pass --version or set release.bom in renglo.yaml")
+            profile, region = _profile_region()
+            session = _aws_session(profile, region)
+            account = session.client("sts").get_caller_identity()["Account"]
+            for line in lock_existing_version(
+                bom_root,
+                version,
                 codeartifact=session.client("codeartifact"),
                 account_id=str(account),
             ):
