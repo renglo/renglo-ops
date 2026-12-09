@@ -10,6 +10,9 @@ name: Publish extension (Python + npm)
 #   AWS_PUBLISH_ROLE_ARN
 #   PUBLISHER_NAME            e.g. renglo  →  SSM /publisher/renglo/config
 #   AWS_REGION
+#   PUBLISHER_FEEDS           optional JSON list of extra feeds. The CodeArtifact
+#                             upload above still runs. Each azure object is
+#                             organization, optional project, and feed.
 #
 # Optional: PUBLISH_PUBLIC=true plus PYPI_API_TOKEN and NPM_TOKEN secrets
 
@@ -157,6 +160,31 @@ jobs:
           PY
           twine upload --repository codeartifact package/dist/*
 
+      - name: Publish the same wheel to every other feed
+        if: ${{ vars.PUBLISHER_FEEDS != '' }}
+        env:
+          PUBLISHER_FEEDS: ${{ vars.PUBLISHER_FEEDS }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          feeds = json.loads(os.environ["PUBLISHER_FEEDS"])
+          if isinstance(feeds, dict):
+              feeds = feeds.get("feeds") or []
+          for feed in feeds:
+              cloud = str(feed.get("cloud") or "aws").lower()
+              if cloud == "aws":
+                  continue
+              if cloud != "azure":
+                  raise SystemExit(f"No publisher upload for cloud {cloud!r}")
+              org = str(feed.get("organization") or "").strip()
+              name = str(feed.get("feed") or "python-store").strip()
+              project = str(feed.get("project") or "").strip()
+              scope = f"{org}/{project}/_packaging/{name}" if project else f"{org}/_packaging/{name}"
+              url = f"https://pkgs.dev.azure.com/{scope}/pypi/upload/"
+              subprocess.run(["twine", "upload", "--repository-url", url, *list(__import__("pathlib").Path("package/dist").glob("*"))], check=True)
+          PY
+
       - name: Publish to public PyPI
         if: ${{ vars.PUBLISH_PUBLIC == 'true' || github.event.inputs.publish_public == 'true' }}
         env:
@@ -205,6 +233,29 @@ jobs:
           cd ui
           npm pkg delete private || true
           npm publish --access restricted
+
+      - name: Publish the same package to every other npm feed
+        if: ${{ vars.PUBLISHER_FEEDS != '' }}
+        env:
+          PUBLISHER_FEEDS: ${{ vars.PUBLISHER_FEEDS }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          os.chdir("ui")
+          feeds = json.loads(os.environ["PUBLISHER_FEEDS"])
+          if isinstance(feeds, dict):
+              feeds = feeds.get("feeds") or []
+          for feed in feeds:
+              if str(feed.get("cloud") or "aws").lower() != "azure":
+                  continue
+              org = str(feed.get("organization") or "").strip()
+              name = str(feed.get("npm_feed") or feed.get("feed") or "npm-store").strip()
+              project = str(feed.get("project") or "").strip()
+              scope = f"{org}/{project}/_packaging/{name}" if project else f"{org}/_packaging/{name}"
+              registry = f"https://pkgs.dev.azure.com/{scope}/npm/registry/"
+              subprocess.run(["npm", "publish", "--access", "restricted", "--registry", registry], check=True)
+          PY
 
       - name: Publish to public npmjs
         if: ${{ vars.PUBLISH_PUBLIC == 'true' || github.event.inputs.publish_public == 'true' }}

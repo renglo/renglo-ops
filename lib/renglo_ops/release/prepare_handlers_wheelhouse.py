@@ -5,7 +5,7 @@ Produces::
 
     <out>/wheelhouse/            # .whl / .tar.gz (find-links)
     <out>/handlers-assets/
-      lambda_router.py           # from primary sdist (first package that has one)
+      handlers_router.py         # from primary sdist (first package that has one)
       handlers_config.json
       extras/<dist>/handlers_config.json
 
@@ -176,7 +176,7 @@ def _merge_handlers_configs(primary_path: Path, extra_paths: list[Path]) -> None
 
 
 def extract_assets(wheelhouse: Path, assets_dir: Path, packages: list[str]) -> None:
-    """Pull lambda_router.py / handlers_config.json from sdists into assets_dir."""
+    """Pull handlers_router.py / handlers_config.json from sdists into assets_dir."""
     if assets_dir.exists():
         shutil.rmtree(assets_dir)
     assets_dir.mkdir(parents=True)
@@ -196,13 +196,13 @@ def extract_assets(wheelhouse: Path, assets_dir: Path, packages: list[str]) -> N
             continue
         with tempfile.TemporaryDirectory(prefix="handlers-assets-") as raw:
             root = _unpack_sdist_root(sdist, Path(raw))
-            router = root / "lambda_router.py"
+            router = root / "handlers_router.py"
             config = root / "handlers_config.json"
             norm = normalize_dist_name(dist_name)
             if router.is_file() and not primary_router_set:
-                shutil.copy2(router, assets_dir / "lambda_router.py")
+                shutil.copy2(router, assets_dir / "handlers_router.py")
                 primary_router_set = True
-                print(f"  primary lambda_router.py from {dist_name}")
+                print(f"  primary handlers_router.py from {dist_name}")
             if config.is_file():
                 if not primary_config_set:
                     shutil.copy2(config, assets_dir / "handlers_config.json")
@@ -223,9 +223,9 @@ def extract_assets(wheelhouse: Path, assets_dir: Path, packages: list[str]) -> N
             f"  merged handlers_config.json from {1 + len(extra_config_paths)} packages"
         )
 
-    if not (assets_dir / "lambda_router.py").is_file():
+    if not (assets_dir / "handlers_router.py").is_file():
         raise RuntimeError(
-            "no lambda_router.py found in any sdist; ensure MANIFEST.in includes it"
+            "no handlers_router.py found in any sdist; ensure MANIFEST.in includes it"
         )
     if not (assets_dir / "handlers_config.json").is_file():
         raise RuntimeError(

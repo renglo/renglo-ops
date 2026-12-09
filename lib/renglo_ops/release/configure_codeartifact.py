@@ -94,7 +94,14 @@ def pip_extra_index_url(endpoint: str, token: str) -> str:
     return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
 
 
+def feeds_for_cloud(registries: list[dict], cloud: str = "aws") -> list[dict]:
+    """Install targets for one tenant cloud. Publish uses the unfiltered list."""
+    chosen = (cloud or "aws").strip().lower() or "aws"
+    return [entry for entry in registries if str(entry.get("cloud") or "aws").strip().lower() == chosen]
+
+
 def configure_pip(registries: list[dict[str, Any]]) -> None:
+    registries = feeds_for_cloud(registries, "aws")
     if not registries:
         raise SystemExit("configure_codeartifact: registries list is empty")
     _login("pip", registries[0])
@@ -119,6 +126,7 @@ def configure_pip(registries: list[dict[str, Any]]) -> None:
 
 
 def configure_npm(registries: list[dict[str, Any]]) -> None:
+    registries = feeds_for_cloud(registries, "aws")
     if not registries:
         raise SystemExit("configure_codeartifact: registries list is empty")
     _login("npm", registries[0])

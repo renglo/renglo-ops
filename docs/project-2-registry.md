@@ -2,7 +2,7 @@
 
 Goal: the private packages this environment runs can be installed **by version**  instead of cloned from a git repository at a pinned commit.
 
-Prerequisite: [configuration.md](configuration.md).
+Prerequisite: [configuration.md](configuration.md). For Azure Artifacts, use [project-2-registry-azure.md](project-2-registry-azure.md).
 
 Skip this project entirely when every package the environment installs comes from public PyPI and npmjs. Nothing in Project 1 or Project 3 requires a registry you host.
 

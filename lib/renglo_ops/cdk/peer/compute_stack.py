@@ -953,7 +953,7 @@ class ComputeStack(Construct):
                 removal_policy=RemovalPolicy.DESTROY,
             )
             # Seed ZipFile is always unpacked as index.py; peer_packager publish
-            # overwrites Handler to lambda_router.lambda_handler with the real zip.
+            # overwrites Handler to handlers_router.handle with the real zip.
             # CDK updates reset Handler even when they leave the zip — deploy_peer_cdk.sh
             # pins it back after deploy.
             fn = aws_lambda_.CfnFunction(

@@ -41,6 +41,7 @@ def deploy_targets_dict(tenant: Tenant, *, stage: str = "") -> dict[str, Any]:
             row["domain_owner"] = item.account
         if item.scopes:
             row["npm_scopes"] = list(item.scopes)
+        row["cloud"] = item.cloud or "aws"
         registries.append(row)
     projected = {
         "bom": tenant.release_bom,
@@ -52,6 +53,7 @@ def deploy_targets_dict(tenant: Tenant, *, stage: str = "") -> dict[str, Any]:
         "peers": tenant.placement_peers,
         "tenants": {
             tenant.name: {
+                "cloud": tenant.cloud or "aws",
                 "aws_account": primary.id,
                 "aws_region": primary.region,
                 "stages": {

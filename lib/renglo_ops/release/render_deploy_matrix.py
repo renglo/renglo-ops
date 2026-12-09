@@ -172,7 +172,10 @@ def _iter_tenant_stages(data: dict) -> list[dict[str, Any]]:
         env_id = tenant
         account = str(tenant_cfg.get("aws_account", "")).strip()
         region = str(tenant_cfg.get("aws_region", DEFAULT_AWS_REGION)).strip() or DEFAULT_AWS_REGION
+        cloud = str(tenant_cfg.get("cloud") or "aws").strip().lower() or "aws"
         stages = tenant_cfg.get("stages") or {}
+        if cloud != "aws":
+            continue
         if not tenant or not account or not isinstance(stages, dict):
             print(f"Skipping invalid tenant config: {tenant_key!r}")
             continue
@@ -215,7 +218,10 @@ def _handlers_rows(data: dict, repo_root: Path) -> list[dict[str, Any]]:
         env_id = tenant
         account = str(tenant_cfg.get("aws_account", "")).strip()
         region = str(tenant_cfg.get("aws_region", DEFAULT_AWS_REGION)).strip() or DEFAULT_AWS_REGION
+        cloud = str(tenant_cfg.get("cloud") or "aws").strip().lower() or "aws"
         stages = tenant_cfg.get("stages") or {}
+        if cloud != "aws":
+            continue
         if not tenant or not account:
             continue
         if not isinstance(stages, dict):
@@ -274,7 +280,10 @@ def _peer_rows(data: dict, repo_root: Path) -> list[dict[str, Any]]:
         env_id = tenant
         account = str(tenant_cfg.get("aws_account", "")).strip()
         tenant_region = str(tenant_cfg.get("aws_region", DEFAULT_AWS_REGION)).strip() or DEFAULT_AWS_REGION
+        cloud = str(tenant_cfg.get("cloud") or "aws").strip().lower() or "aws"
         stages = tenant_cfg.get("stages") or {}
+        if cloud != "aws":
+            continue
         if not tenant or not account:
             continue
         if not isinstance(stages, dict):

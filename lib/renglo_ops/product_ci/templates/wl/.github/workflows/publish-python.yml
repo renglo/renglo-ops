@@ -71,6 +71,34 @@ jobs:
           python -m build "$PACKAGE_DIR"
           twine upload --repository codeartifact "$PACKAGE_DIR/dist"/*
 
+      - name: Publish the same wheel to every other feed
+        if: ${{ vars.PUBLISHER_FEEDS != '' }}
+        env:
+          PUBLISHER_FEEDS: ${{ vars.PUBLISHER_FEEDS }}
+          PACKAGE_DIR: ${{ vars.PACKAGE_DIR || '.' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          feeds = json.loads(os.environ["PUBLISHER_FEEDS"])
+          if isinstance(feeds, dict):
+              feeds = feeds.get("feeds") or []
+          dist = Path(os.environ.get("PACKAGE_DIR") or ".") / "dist"
+          for feed in feeds:
+              cloud = str(feed.get("cloud") or "aws").lower()
+              if cloud == "aws":
+                  continue
+              if cloud != "azure":
+                  raise SystemExit(f"No publisher upload for cloud {cloud!r}")
+              org = str(feed.get("organization") or "").strip()
+              name = str(feed.get("feed") or "python-store").strip()
+              project = str(feed.get("project") or "").strip()
+              scope = f"{org}/{project}/_packaging/{name}" if project else f"{org}/_packaging/{name}"
+              url = f"https://pkgs.dev.azure.com/{scope}/pypi/upload/"
+              subprocess.run(["twine", "upload", "--repository-url", url, *dist.glob("*")], check=True)
+          PY
+
       - name: Publish to public PyPI
         if: ${{ vars.PUBLISH_PUBLIC == 'true' || github.event.inputs.publish_public == 'true' }}
         env:

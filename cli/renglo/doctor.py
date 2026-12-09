@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -74,39 +73,15 @@ def _profile_region(start: Path) -> tuple[str, str]:
 
 def _aws_identity(profile: str) -> tuple[bool, str, str]:
     """Return (ok, account_id, message)."""
-    aws = shutil.which("aws")
-    if not aws:
-        return False, "", "aws CLI not on PATH"
-    command = [aws, "sts", "get-caller-identity", "--output", "json"]
-    if profile:
-        command.extend(["--profile", profile])
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=15)
-    except subprocess.TimeoutExpired:
-        return False, "", "timed out calling sts get-caller-identity"
-    if result.returncode != 0:
-        err = (result.stderr or result.stdout or "sts get-caller-identity failed").strip()
-        return False, "", err.splitlines()[0][:200]
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return False, "", "could not parse sts response"
-    account = str(data.get("Account") or "").strip()
-    if not account:
-        return False, "", "sts response missing Account"
-    arn = str(data.get("Arn") or "").strip()
-    return True, account, arn or account
+    from renglo_ops.cloud.select import open_operator
+
+    return open_operator(workspace_root(Path.cwd())).caller_identity(profile)
 
 
 def _cloudformation_client(profile: str, region: str):
-    import boto3
+    from renglo_ops.cloud.select import open_operator
 
-    kwargs: dict[str, str] = {}
-    if profile:
-        kwargs["profile_name"] = profile
-    if region:
-        kwargs["region_name"] = region
-    return boto3.Session(**kwargs).client("cloudformation")
+    return open_operator(workspace_root(Path.cwd())).cloudformation(profile, region)
 
 
 def _peer_checks(
@@ -175,15 +150,6 @@ def _peer_checks(
     return checks
 
 
-def _cdk_libraries_ok() -> tuple[bool, str]:
-    try:
-        import aws_cdk  # noqa: F401
-
-        return True, "installed"
-    except Exception as exc:
-        return False, f"not installed ({exc.__class__.__name__}); re-run setup_venv.sh"
-
-
 def run_doctor(start: Path | None = None) -> list[Check]:
     here = (start or Path.cwd()).expanduser().resolve()
     checks: list[Check] = []
@@ -197,33 +163,24 @@ def run_doctor(start: Path | None = None) -> list[Check]:
             sys.version.split()[0],
         )
     )
-    cdk_ok, cdk_detail = _cdk_libraries_ok()
-    checks.append(
-        Check(
-            "Tooling",
-            "CDK Python libraries",
-            Status.OK if cdk_ok else Status.FAIL,
-            cdk_detail,
-        )
-    )
-    cdk_cli = shutil.which("cdk")
-    checks.append(
-        Check(
-            "Tooling",
-            "CDK CLI",
-            Status.OK if cdk_cli else Status.FAIL,
-            cdk_cli or "not on PATH; re-run setup_venv.sh",
-        )
-    )
-    aws_cli = shutil.which("aws")
-    checks.append(
-        Check(
-            "Tooling",
-            "AWS CLI",
-            Status.OK if aws_cli else Status.WARN,
-            aws_cli or "not on PATH; profile checks and deploys need it",
-        )
-    )
+    from renglo_ops.cloud.select import cloud_name, open_operator
+
+    chosen_cloud = cloud_name()
+    cdk_ok = False
+    cdk_cli = None
+    aws_cli = None
+    for label, ok, detail in open_operator(here).tooling():
+        if label == "AWS CLI":
+            status = Status.OK if ok else Status.WARN
+        else:
+            status = Status.OK if ok else Status.FAIL
+        checks.append(Check("Tooling", label, status, detail))
+        if label == "CDK Python libraries":
+            cdk_ok = ok
+        elif label == "CDK CLI":
+            cdk_cli = detail if ok else None
+        elif label == "AWS CLI":
+            aws_cli = detail if ok else None
 
     # --- Workspace & BOM ---
     local_path = find_local(here)
@@ -353,27 +310,28 @@ def run_doctor(start: Path | None = None) -> list[Check]:
             )
 
     profile, region = _profile_region(here)
-    if profile:
-        checks.append(
-            Check(
-                "AWS",
-                "Profile configured",
-                Status.OK,
-                profile + (f" ({region})" if region else ""),
-            )
-        )
-    else:
-        checks.append(
-            Check(
-                "AWS",
-                "Profile configured",
-                Status.WARN,
-                "set profile in .renglo/local.yaml or AWS_PROFILE",
-            )
-        )
-
     credentials_ok = False
-    if aws_cli and profile:
+    if chosen_cloud != "azure":
+        if profile:
+            checks.append(
+                Check(
+                    "AWS",
+                    "Profile configured",
+                    Status.OK,
+                    profile + (f" ({region})" if region else ""),
+                )
+            )
+        else:
+            checks.append(
+                Check(
+                    "AWS",
+                    "Profile configured",
+                    Status.WARN,
+                    "set profile in .renglo/local.yaml or AWS_PROFILE",
+                )
+            )
+
+    if chosen_cloud != "azure" and aws_cli and profile:
         ok, account, detail = _aws_identity(profile)
         credentials_ok = ok
         if ok:
@@ -400,7 +358,7 @@ def run_doctor(start: Path | None = None) -> list[Check]:
                     detail,
                 )
             )
-    elif aws_cli and not profile:
+    elif chosen_cloud != "azure" and aws_cli and not profile:
         checks.append(
             Check(
                 "AWS",
@@ -410,7 +368,7 @@ def run_doctor(start: Path | None = None) -> list[Check]:
             )
         )
 
-    if tenant and not _is_placeholder(tenant):
+    if tenant and not _is_placeholder(tenant) and chosen_cloud != "azure":
         peer_region = region or tenant.primary_account().region
         checks.extend(
             _peer_checks(
@@ -430,7 +388,7 @@ def run_doctor(start: Path | None = None) -> list[Check]:
             str(ws),
         )
     )
-    if tenant and not _is_placeholder(tenant):
+    if tenant and not _is_placeholder(tenant) and chosen_cloud != "azure":
         live_region = region or tenant.primary_account().region
         checks.extend(
             _platform_contract_checks(
@@ -454,14 +412,15 @@ def run_doctor(start: Path | None = None) -> list[Check]:
     else:
         primary = tenant.primary_account()
         p1_blockers: list[str] = []
-        if not cdk_ok or not cdk_cli:
-            p1_blockers.append("CDK libraries and CLI")
-        if not primary.id or len(primary.id) != 12:
-            p1_blockers.append("accounts.staging.id (12 digits, enabled)")
+        if chosen_cloud != "azure":
+            if not cdk_ok or not cdk_cli:
+                p1_blockers.append("CDK libraries and CLI")
+            if not primary.id or len(primary.id) != 12:
+                p1_blockers.append("accounts.staging.id (12 digits, enabled)")
+            if not profile:
+                p1_blockers.append("AWS profile")
         if not tenant.platform:
             p1_blockers.append("platform version")
-        if not profile:
-            p1_blockers.append("AWS profile")
         if p1_blockers:
             checks.append(
                 Check(
@@ -685,37 +644,15 @@ def _load_platform_vars(ssm: object, env_name: str, stage: str) -> dict[str, str
 
 def _timeseries_table_state(profile: str, region: str, table_name: str) -> tuple[str, str]:
     """Return (ok|missing|error, detail)."""
-    import boto3
+    from renglo_ops.cloud.select import open_operator
 
-    kwargs: dict[str, str] = {}
-    if profile:
-        kwargs["profile_name"] = profile
-    if region:
-        kwargs["region_name"] = region
-    client = boto3.Session(**kwargs).client("dynamodb")
-    try:
-        client.describe_table(TableName=table_name)
-    except Exception as exc:
-        code = ""
-        response = getattr(exc, "response", None)
-        if isinstance(response, dict):
-            code = str((response.get("Error") or {}).get("Code") or "")
-        if code == "ResourceNotFoundException" or "ResourceNotFoundException" in type(exc).__name__:
-            return "missing", table_name
-        text = str(exc).strip().splitlines()[0][:200] if str(exc).strip() else exc.__class__.__name__
-        return "error", text
-    return "ok", table_name
+    return open_operator(workspace_root(Path.cwd())).timeseries_table(profile, region, table_name)
 
 
 def _ssm_client(profile: str, region: str):
-    import boto3
+    from renglo_ops.cloud.select import open_operator
 
-    kwargs: dict[str, str] = {}
-    if profile:
-        kwargs["profile_name"] = profile
-    if region:
-        kwargs["region_name"] = region
-    return boto3.Session(**kwargs).client("ssm")
+    return open_operator(workspace_root(Path.cwd())).ssm(profile, region)
 
 
 def _platform_stages(tenant: Tenant) -> list[str]:

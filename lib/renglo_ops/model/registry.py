@@ -20,6 +20,7 @@ class Registry:
     reader_accounts: list[str] = field(default_factory=list)
     python: str = "python-store"
     npm: str = "npm-store"
+    feeds: list[dict[str, Any]] = field(default_factory=list)
     path: Path | None = None
 
 
@@ -34,6 +35,9 @@ def registry_from_dict(data: dict[str, Any], *, path: Path | None = None) -> Reg
     readers = data.get("reader_accounts") or []
     if not isinstance(repos, list) or not isinstance(readers, list):
         raise RengloOpsError("publish_repos and reader_accounts must be lists")
+    feeds = data.get("feeds") or []
+    if not isinstance(feeds, list):
+        raise RengloOpsError("feeds must be a list")
     return Registry(
         name=name,
         github_org=org,
@@ -41,12 +45,13 @@ def registry_from_dict(data: dict[str, Any], *, path: Path | None = None) -> Reg
         reader_accounts=[str(item).strip() for item in readers if str(item).strip()],
         python=str(data.get("python") or "python-store").strip() or "python-store",
         npm=str(data.get("npm") or "npm-store").strip() or "npm-store",
+        feeds=[item for item in feeds if isinstance(item, dict)],
         path=path,
     )
 
 
 def registry_to_dict(registry: Registry) -> dict[str, Any]:
-    return {
+    document: dict[str, Any] = {
         "name": registry.name,
         "github_org": registry.github_org,
         "publish_repos": list(registry.publish_repos),
@@ -54,6 +59,23 @@ def registry_to_dict(registry: Registry) -> dict[str, Any]:
         "python": registry.python,
         "npm": registry.npm,
     }
+    if registry.feeds:
+        document["feeds"] = list(registry.feeds)
+    return document
+
+
+def publisher_feeds(registry: Registry) -> list[dict[str, Any]]:
+    """Every index this publisher writes. One tag uploads the same artifact to each."""
+    if registry.feeds:
+        return [dict(item) for item in registry.feeds]
+    return [
+        {
+            "cloud": "aws",
+            "domain": sanitize_domain_name(registry.name),
+            "python_repository": registry.python,
+            "npm_repository": registry.npm,
+        }
+    ]
 
 
 def dump_registry(registry: Registry) -> str:

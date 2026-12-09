@@ -23,10 +23,10 @@ from lambda_env import merge_peer_lambda_env  # noqa: E402
 from peers import handlers_lambda_function_name, handlers_unit_name  # noqa: E402
 from prepare_handlers_wheelhouse import runtime_install_specs  # noqa: E402
 
-# CDK seed ZipFile is always named index.py (AWS convention). Real handler zips
-# ship lambda_router.py plus an index.py shim so index.handler still reaches
+# CDK seed ZipFile is always named index.py. Real handler zips ship
+# handlers_router.py plus an index.py shim so index.handler still reaches
 # the router if CDK resets Handler. Publish also pins this entry point.
-LAMBDA_HANDLER = "lambda_router.lambda_handler"
+LAMBDA_HANDLER = "handlers_router.handle"
 INDEX_SHIM = _SCRIPTS / "lambda_index_shim.py"
 
 
@@ -161,7 +161,7 @@ COPY lambda_index_shim.py /build/lambda_index_shim.py
 RUN python3.12 -m pip install --upgrade pip setuptools wheel -q \\
  && mkdir -p /build/output \\
  && python3.12 -m pip install --no-cache-dir --no-index --no-build-isolation --find-links /build/wheelhouse --target /build/output -r /build/packages.txt \\
- && cp /build/assets/lambda_router.py /build/output/ \\
+ && cp /build/assets/handlers_router.py /build/output/ \\
  && cp /build/lambda_index_shim.py /build/output/index.py \\
  && if [ -f /build/assets/handlers_config.json ]; then cp /build/assets/handlers_config.json /build/output/; fi \\
  && if [ -d /build/assets/extras ]; then cp -a /build/assets/extras /build/output/extras; fi \\

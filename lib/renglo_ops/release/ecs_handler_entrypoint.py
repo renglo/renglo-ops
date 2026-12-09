@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ECS task entrypoint: read payload from S3, run lambda_handler, write result to S3.
+ECS task entrypoint: read payload from object storage, run handle, write the result back.
 Env: REQUEST_ID, PAYLOAD_S3_BUCKET, PAYLOAD_S3_KEY, RESULT_S3_BUCKET, RESULT_S3_KEY.
 """
 import json
@@ -22,8 +22,8 @@ def main():
             s3 = boto3.client("s3")
             obj = s3.get_object(Bucket=bucket_in, Key=key_in)
             event = json.loads(obj["Body"].read().decode())
-            from lambda_router import lambda_handler
-            result = lambda_handler(event, None)
+            from handlers_router import handle
+            result = handle(event, None)
             s3.put_object(
                 Bucket=bucket_out,
                 Key=key_out,

@@ -28,6 +28,7 @@ class RegistryRef:
     npm: str = "npm-store"
     account: str = ""
     scopes: list[str] = field(default_factory=list)
+    cloud: str = "aws"
 
 
 @dataclass
@@ -65,6 +66,7 @@ class Tenant:
     env: dict[str, str] = field(default_factory=dict)
     architecture: str = "x86_64"
     cognito_token_hours: int = 24
+    cloud: str = "aws"
     path: Path | None = None
 
     def account_ids(self) -> set[str]:
@@ -186,6 +188,7 @@ def tenant_from_dict(data: dict[str, Any], *, path: Path | None = None) -> Tenan
                 npm=str(row.get("npm") or "npm-store").strip() or "npm-store",
                 account=str(row.get("account") or "").strip(),
                 scopes=[str(scope).strip() for scope in scopes if str(scope).strip()],
+                cloud=str(row.get("cloud") or "aws").strip().lower() or "aws",
             )
         )
     placement = _mapping(data.get("placement"), "placement")
@@ -223,6 +226,7 @@ def tenant_from_dict(data: dict[str, Any], *, path: Path | None = None) -> Tenan
         env={str(key): str(value) for key, value in env.items()},
         architecture=str(defaults.get("architecture") or "x86_64").strip() or "x86_64",
         cognito_token_hours=hours,
+        cloud=str(data.get("cloud") or "aws").strip().lower() or "aws",
         path=path,
     )
 
@@ -254,6 +258,8 @@ def tenant_to_dict(tenant: Tenant) -> dict[str, Any]:
             row["account"] = item.account
         if item.scopes:
             row["scopes"] = list(item.scopes)
+        if item.cloud and item.cloud != "aws":
+            row["cloud"] = item.cloud
         registries.append(row)
     document = {
         "name": tenant.name,
@@ -272,6 +278,8 @@ def tenant_to_dict(tenant: Tenant) -> dict[str, Any]:
             "cognito_token_hours": tenant.cognito_token_hours,
         },
     }
+    if tenant.cloud and tenant.cloud != "aws":
+        document["cloud"] = tenant.cloud
     if tenant.staging and tenant.staging.active():
         staging: dict[str, Any] = {}
         if tenant.staging.platform:

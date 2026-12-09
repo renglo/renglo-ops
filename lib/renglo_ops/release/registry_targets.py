@@ -48,6 +48,7 @@ def _internal_default_registry(
         "npm_repository": DEFAULT_REGISTRY["npm_repository"],
         "region": tenant_region or DEFAULT_AWS_REGION,
         "npm_scopes": [],
+        "cloud": "aws",
     }
 
 
@@ -85,6 +86,7 @@ def _normalize_registry_entry(
         "npm_repository": npm_repository,
         "region": region,
         "npm_scopes": npm_scopes,
+        "cloud": str(raw.get("cloud") or "aws").strip().lower() or "aws",
     }
 
 

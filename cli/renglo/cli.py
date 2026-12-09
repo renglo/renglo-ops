@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -44,6 +43,29 @@ def _profile_region() -> tuple[str, str]:
     return profile, region
 
 
+def _open():
+    """Operator for CLOUD. The tenant checkout is the workspace when it is already known."""
+    from renglo_ops.cloud.select import open_operator
+
+    try:
+        tenant = _tenant_from_env()
+    except RengloOpsError:
+        tenant = None
+    if tenant is not None and tenant.path is not None:
+        return open_operator(tenant.path.parent)
+    return open_operator(workspace_root(Path.cwd()))
+
+
+def _cred(args: argparse.Namespace | None) -> tuple:
+    tenant = _tenant_from_env()
+    profile, region = _profile_region()
+    if args is not None:
+        profile = getattr(args, "profile", "") or profile
+        region = getattr(args, "region", "") or region
+    region = (region or tenant.primary_account().region).strip()
+    return tenant, profile, region
+
+
 def _cmd_doctor() -> int:
     from renglo.doctor import doctor_exit_code, format_doctor, run_doctor
 
@@ -53,40 +75,12 @@ def _cmd_doctor() -> int:
 
 
 def _cmd_status(args: argparse.Namespace | None = None) -> int:
-    tenant = _tenant_from_env()
-    profile, region = _profile_region()
-    print(f"name: {tenant.name}")
-    print(f"github: {tenant.github_repo}")
-    print(f"platform: {tenant.platform or '(unset)'}")
-    print(f"release: bom {tenant.release_bom or '-'}  console {tenant.release_console or '-'}")
-    for key, account in tenant.accounts.items():
-        state = "enabled" if account.enabled else "disabled"
-        print(f"account {key}: {account.id or '(no id)'} {account.region} {state}")
-    print(f"profile: {profile or '(unset)'}")
-    if profile and region:
-        print(f"region: {region}")
-    from renglo.operate import format_status_urls
-
-    ssm_client = None
-    if profile:
-        session = _aws_session(
-            (args.profile if args is not None else None) or profile,
-            region or tenant.primary_account().region,
-        )
-        ssm_client = session.client("ssm")
-    print(format_status_urls(ssm_client, tenant.name), end="")
-    if args is not None and args.live:
-        from renglo.operate import format_live_status
-
-        session = _aws_session(args.profile or profile, region or tenant.primary_account().region)
-        print(
-            format_live_status(
-                tenant,
-                session.client("cloudformation"),
-                session.client("ssm"),
-            ),
-            end="",
-        )
+    tenant, profile, region = _cred(args)
+    live = bool(args is not None and getattr(args, "live", False))
+    print(
+        _open().status_report(tenant=tenant, profile=profile, region=region, live=live),
+        end="",
+    )
     return 0
 
 
@@ -99,14 +93,11 @@ def _cmd_show() -> int:
 
 
 def _cmd_local_config(args: argparse.Namespace) -> int:
-    tenant = _tenant_from_env()
-    profile, region = _profile_region()
-    profile = args.profile or profile
-    region = args.region or region
-    written = __import__("renglo.state", fromlist=["local_config"]).local_config(
-        tenant,
+    tenant, profile, region = _cred(args)
+    written = _open().local_config_files(
+        tenant=tenant,
         profile=profile,
-        region=region,
+        region=args.region or region,
         apply=args.apply,
         dry_run=args.dry_run,
     )
@@ -222,18 +213,31 @@ def _cmd_config_init(args: argparse.Namespace) -> int:
     identity = args.email_identity or _ask(
         "System email identity type, email or domain", default="email", interactive=interactive
     )
-    account = args.account or _ask(
-        "AWS account id, blank to fill in later", default="", interactive=interactive
-    )
-    if account and (len(account) != 12 or not account.isdigit()):
-        raise RengloOpsError("aws account id must be 12 digits (--account)")
-    region = args.region or _ask("AWS region", default="us-east-1", interactive=interactive)
-    profile = args.profile or os.environ.get("AWS_PROFILE", "").strip()
-    profile = _ask(
-        "AWS CLI profile on this machine, blank to decide later",
-        default=profile,
-        interactive=interactive,
-    )
+    from renglo_ops.cloud.select import cloud_name, open_operator
+
+    cloud = cloud_name()
+    if cloud == "azure":
+        account = args.account or _ask(
+            "Azure subscription id, blank to fill in later",
+            default="",
+            interactive=interactive,
+        )
+    else:
+        account = args.account or _ask(
+            "AWS account id, blank to fill in later", default="", interactive=interactive
+        )
+    open_operator(here).check_account(account)
+    if cloud == "azure":
+        region = args.region or _ask("Azure location", default="eastus", interactive=interactive)
+        profile = ""
+    else:
+        region = args.region or _ask("AWS region", default="us-east-1", interactive=interactive)
+        profile = args.profile or os.environ.get("AWS_PROFILE", "").strip()
+        profile = _ask(
+            "AWS CLI profile on this machine, blank to decide later",
+            default=profile,
+            interactive=interactive,
+        )
 
     platform = _platform_version()
     tenant = Tenant(
@@ -248,6 +252,7 @@ def _cmd_config_init(args: argparse.Namespace) -> int:
         },
         release_bom="0.1.0",
         release_console="0.1.0",
+        cloud=cloud,
     )
     document = tenant_to_dict(tenant)
     tenant_from_dict(document)
@@ -287,7 +292,8 @@ def _cmd_config_init(args: argparse.Namespace) -> int:
         _ensure_ignored(local_workspace)
 
     if not account:
-        print("accounts.staging.id is empty. Fill it in before you deploy.")
+        kind = "subscription id" if cloud == "azure" else "account id"
+        print(f"accounts.staging.id is empty. Fill in the {kind} before you deploy.")
     print("")
     print("Done. This shell, and every new one:")
     print(f"  source {_venv_activate()}")
@@ -341,126 +347,24 @@ def _origin_slug(root: Path) -> str:
     return ""
 
 
-def _aws_session(profile: str, region: str):
-    import boto3
-
-    kwargs: dict[str, str] = {}
-    if profile:
-        kwargs["profile_name"] = profile
-    if region:
-        kwargs["region_name"] = region
-    return boto3.Session(**kwargs)
-
-
-def _run_cdk(
-    module: str,
-    *,
-    profile: str,
-    region: str,
-    extra_env: dict[str, str],
-    dry_run: bool,
-    stacks: list[str] | None = None,
-) -> int:
-    chosen = _require_named_aws_profile(profile, verb="deploy")
-    chosen_region = region.strip()
-    if not chosen_region:
-        raise RengloOpsError(
-            "Refusing to deploy without a region from .renglo/local.yaml.\n"
-            "  The default AWS profile is never used."
-        )
-    workspace = workspace_root(Path.cwd())
-    outdir = workspace / ".renglo" / "cdk.out"
-    refuse_tool_output(outdir)
-    env = os.environ.copy()
-    env.pop("AWS_DEFAULT_PROFILE", None)
-    env["AWS_PROFILE"] = chosen
-    env["AWS_REGION"] = chosen_region
-    env["AWS_DEFAULT_REGION"] = chosen_region
-    env["CDK_DEFAULT_REGION"] = chosen_region
-    env.setdefault("RENGLO_WORKSPACE", str(workspace))
-    env.update(extra_env)
-    # The CDK CLI must run the app. It reads cdk.context.json, injects it as
-    # CDK_CONTEXT_JSON, and looks up anything still missing. Deploying a
-    # prebuilt cloud assembly skips that and synthesizes dummy ids such as
-    # vpc-12345.
-    venv_cdk = Path(sys.executable).resolve().parent / "cdk"
-    cdk = str(venv_cdk) if venv_cdk.is_file() else (shutil.which("cdk") or "cdk")
-    deploy = [
-        cdk,
-        "deploy",
-        "--profile",
-        chosen,
-        "--region",
-        chosen_region,
-        "--app",
-        f"{shlex.quote(sys.executable)} -m {module}",
-        "--output",
-        str(outdir),
-        "--require-approval",
-        "broadening",
-    ]
-    if stacks:
-        deploy.extend(stacks)
-    else:
-        deploy.append("--all")
-    print(" ".join(deploy))
-    if dry_run:
-        return 0
-    if not cdk:
-        print("cdk CLI is not on PATH", file=sys.stderr)
-        return 2
-    outdir.mkdir(parents=True, exist_ok=True)
-    return subprocess.run(deploy, env=env, cwd=workspace).returncode
-
-
 def _cmd_stack(args: argparse.Namespace) -> int:
-    from renglo.operate import hub_stack_name, parse_stacks
-    from renglo_ops.target_role import ensure_bootstrap_policies
-
-    tenant = _tenant_from_env()
-    profile, region = _profile_region()
-    region = (getattr(args, "region", "") or region or tenant.primary_account().region).strip()
-    names = [hub_stack_name(tenant.name, part) for part in parse_stacks(args.stack)]
-    chosen = _require_named_aws_profile(args.profile or profile, verb="deploy")
-    account = tenant.primary_account()
-    # CloudFormation cannot edit *-runtime. Publish that boundary before cdk deploy.
-    if not args.dry_run and account.id:
-        session = _aws_session(chosen, region)
-        for line in ensure_bootstrap_policies(
-            session.client("iam"),
-            env_name=tenant.name,
-            account_id=account.id,
-            region=region,
-            email_from=tenant.email_from,
-            email_identity=tenant.email_identity,
-            namespace=tenant.namespace,
-        ):
-            print(line)
-    return _run_cdk(
-        "renglo_ops.cdk.hub",
-        profile=chosen,
+    tenant, profile, region = _cred(args)
+    return _open().deploy_hub(
+        tenant=tenant,
+        profile=profile,
         region=region,
-        extra_env={
-            "RENGLO_TENANT": str(tenant.path),
-            "RENGLO_CREATE_INSTALLER_ROLE": "true",
-        },
+        stack=args.stack,
         dry_run=args.dry_run,
-        stacks=names,
     )
 
 
 def _cmd_peer(args: argparse.Namespace) -> int:
-    tenant = _tenant_from_env()
-    profile, region = _profile_region()
-    region = (getattr(args, "region", "") or region or tenant.primary_account().region).strip()
-    extra = {"RENGLO_TENANT": str(tenant.path)}
-    if args.peer_id:
-        extra["PEER_ID"] = args.peer_id
-    return _run_cdk(
-        "renglo_ops.cdk.peer",
-        profile=args.profile or profile,
+    tenant, profile, region = _cred(args)
+    return _open().deploy_peer(
+        tenant=tenant,
+        profile=profile,
         region=region,
-        extra_env=extra,
+        peer_id=args.peer_id or "",
         dry_run=args.dry_run,
     )
 
@@ -478,74 +382,40 @@ def _resolve_registry_path(raw: str) -> Path:
     return Path(registry).expanduser().resolve()
 
 
-def _require_named_aws_profile(profile: str, *, verb: str) -> str:
-    chosen = profile.strip()
-    if not chosen or chosen == "default":
-        raise RengloOpsError(
-            f"Refusing {verb} without a named AWS profile.\n"
-            "  The default profile is never used.\n"
-            "  Set profile in .renglo/local.yaml or pass --profile <name>."
-        )
-    return chosen
-
-
 def _cmd_registry_deploy(args: argparse.Namespace) -> int:
-    profile, region = _profile_region()
-    registry_path = _resolve_registry_path(args.registry)
-    profile = _require_named_aws_profile(args.profile or profile, verb="deploy")
-    region = (getattr(args, "region", "") or region).strip()
-    return _run_cdk(
-        "renglo_ops.cdk.registry",
+    _tenant, profile, region = _cred(args)
+    return _open().registry_deploy(
+        registry_path=_resolve_registry_path(args.registry),
         profile=profile,
         region=region,
-        extra_env={"RENGLO_REGISTRY": str(registry_path)},
         dry_run=args.dry_run,
     )
 
 
 def _cmd_registry_show(args: argparse.Namespace) -> int:
-    from renglo.operate import format_registry_show
-
+    _tenant, profile, region = _cred(args)
     registry = load_registry(_resolve_registry_path(args.registry))
-    profile, region = _profile_region()
-    profile = _require_named_aws_profile(args.profile or profile, verb="show")
-    region = (args.region or region or os.environ.get("AWS_REGION", "")).strip()
-    session = _aws_session(profile, region)
-    if not region:
-        region = session.region_name or "us-east-1"
-    account = session.client("sts").get_caller_identity()["Account"]
-    print(
-        format_registry_show(
-            registry,
-            session.client("cloudformation"),
-            account_id=str(account),
-            region=region,
-            profile=profile,
-        ),
-        end="",
-    )
+    print(_open().registry_show(registry=registry, profile=profile, region=region), end="")
     return 0
 
 
 def _cmd_registry_check(args: argparse.Namespace) -> int:
-    from renglo.operate import format_registry_check
+    profile = (getattr(args, "profile", "") or "").strip()
+    region = (getattr(args, "region", "") or "").strip()
+    try:
+        _tenant, profile, region = _cred(args)
+    except RengloOpsError:
+        pass
+    from renglo_ops.cloud.select import open_operator
 
     registry = load_registry(_resolve_registry_path(args.registry))
-    profile, region = _profile_region()
-    profile = _require_named_aws_profile(args.profile or profile, verb="check")
-    region = (args.region or region or os.environ.get("AWS_REGION", "")).strip()
-    session = _aws_session(profile, region)
-    if not region:
-        region = session.region_name or "us-east-1"
-    account = session.client("sts").get_caller_identity()["Account"]
-    text, published = format_registry_check(
-        registry,
-        session.client("codeartifact"),
+    text, published = open_operator(workspace_root(Path.cwd())).registry_check(
+        registry=registry,
+        profile=profile,
+        region=region,
         package=args.package,
         version=args.version,
         fmt=args.format,
-        account_id=str(account),
-        region=region,
     )
     print(text, end="")
     return 0 if published else 1
@@ -568,118 +438,32 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     return subprocess.run([twine, "upload", *sorted((package / "dist").glob("*"))]).returncode
 
 
-def _operator_clients(args: argparse.Namespace):
-    tenant = _tenant_from_env()
-    profile, region = _profile_region()
-    profile = args.profile or profile
-    region = getattr(args, "region", "") or region or tenant.primary_account().region
-    session = _aws_session(profile, region)
-    return tenant, profile, region, session
-
-
 def _cmd_stack_status(args: argparse.Namespace) -> int:
-    from renglo.operate import format_hub_status, parse_stacks
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    which = parse_stacks(args.stack)
-    print(format_hub_status(tenant, session.client("cloudformation"), which), end="")
+    tenant, profile, region = _cred(args)
+    print(_open().hub_status(tenant=tenant, profile=profile, region=region, stack=args.stack), end="")
     return 0
 
 
 def _cmd_stack_destroy(args: argparse.Namespace) -> int:
-    from renglo.operate import delete_stacks, hub_stack_name, parse_stacks, refuse_destroy_a_while_b_exists
-
-    if not args.yes and not args.dry_run:
-        raise RengloOpsError("pass --yes to destroy a stack")
-    tenant, _profile, _region, session = _operator_clients(args)
-    which = parse_stacks(args.stack, default_both=False)
-    cfn = session.client("cloudformation")
-    refuse_destroy_a_while_b_exists(cfn, tenant.name, which)
-    names = [hub_stack_name(tenant.name, part) for part in reversed(which)]
-    if args.dry_run:
-        for name in names:
-            print(f"delete {name}")
-        return 0
-    for line in delete_stacks(cfn, names):
-        print(line)
-    return 0
-
-
-def _delete_failed_toolkit(cloudformation, stack_name: str) -> None:
-    """Drop a toolkit stack that never finished creating so bootstrap can start clean."""
-    from renglo_ops.target_role import failed_toolkit_status
-
-    try:
-        described = cloudformation.describe_stacks(StackName=stack_name)
-    except Exception as exc:
-        code = ""
-        response = getattr(exc, "response", None)
-        if isinstance(response, dict):
-            code = str((response.get("Error") or {}).get("Code") or "")
-        message = str(exc)
-        if code in {"ValidationError", "ClientError"} or "does not exist" in message:
-            return
-        raise
-    status = str(described["Stacks"][0].get("StackStatus") or "")
-    if not failed_toolkit_status(status):
-        return
-    print(f"deleting failed toolkit stack {stack_name} ({status})")
-    cloudformation.delete_stack(StackName=stack_name)
-    cloudformation.get_waiter("stack_delete_complete").wait(
-        StackName=stack_name,
-        WaiterConfig={"Delay": 5, "MaxAttempts": 60},
+    tenant, profile, region = _cred(args)
+    return _open().destroy_hub(
+        tenant=tenant,
+        profile=profile,
+        region=region,
+        stack=args.stack,
+        dry_run=args.dry_run,
+        yes=args.yes,
     )
 
 
 def _cmd_account_bootstrap(args: argparse.Namespace) -> int:
-    tenant = _tenant_from_env()
-    profile, region = _profile_region()
-    profile = _require_named_aws_profile(args.profile or profile, verb="bootstrap")
-    account = tenant.primary_account()
-    if not account.id:
-        raise RengloOpsError("accounts.staging.id is empty")
-    region = (args.region or region or account.region).strip()
-    if not region:
-        raise RengloOpsError(
-            "Refusing to bootstrap without a region from .renglo/local.yaml.\n"
-            "  The default AWS profile is never used."
-        )
-    from renglo_ops.target_role import bootstrap_arguments, ensure_bootstrap_policies, toolkit_stack_name
-
-    cdk = shutil.which("cdk") or "cdk"
-    workspace = tenant.path.parent if tenant.path is not None else Path.cwd()
-    command = [
-        cdk,
-        "bootstrap",
-        "--profile",
-        profile,
-        "--region",
-        region,
-        *bootstrap_arguments(workspace, tenant.name, account.id),
-        f"aws://{account.id}/{region}",
-    ]
-    print(" ".join(command))
-    if args.dry_run:
-        return 0
-    session = _aws_session(profile, region)
-    for line in ensure_bootstrap_policies(
-        session.client("iam"),
-        env_name=tenant.name,
-        account_id=account.id,
-        region=region,
-        email_from=tenant.email_from,
-        email_identity=tenant.email_identity,
-        namespace=tenant.namespace,
-    ):
-        print(line)
-    _delete_failed_toolkit(session.client("cloudformation"), toolkit_stack_name(tenant.name))
-    env = os.environ.copy()
-    env.pop("AWS_DEFAULT_PROFILE", None)
-    env["AWS_PROFILE"] = profile
-    env["AWS_REGION"] = region
-    env["AWS_DEFAULT_REGION"] = region
-    env["CDK_DEFAULT_REGION"] = region
-    return subprocess.run(command, env=env).returncode
+    tenant, profile, region = _cred(args)
+    return _open().bootstrap_account(
+        tenant=tenant,
+        profile=profile,
+        region=args.region or region,
+        dry_run=args.dry_run,
+    )
 
 
 def _cmd_peer_list() -> int:
@@ -697,34 +481,21 @@ def _cmd_peer_show(args: argparse.Namespace) -> int:
 
 
 def _cmd_peer_status(args: argparse.Namespace) -> int:
-    from renglo.operate import format_peer_status
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    print(
-        format_peer_status(tenant, session.client("cloudformation"), args.peer_id),
-        end="",
-    )
+    tenant, profile, region = _cred(args)
+    print(_open().peer_status(tenant=tenant, profile=profile, region=region, peer_id=args.peer_id or ""), end="")
     return 0
 
 
 def _cmd_peer_destroy(args: argparse.Namespace) -> int:
-    from renglo.operate import delete_stacks
-    from renglo_ops.release.peers import peer_stack_name
-
-    if not args.yes and not args.dry_run:
-        raise RengloOpsError("pass --yes to destroy a peer")
-    if not args.peer_id:
-        raise RengloOpsError("pass --peer-id")
-    tenant, _profile, _region, session = _operator_clients(args)
-    if args.peer_id not in tenant.placement_peers:
-        raise RengloOpsError(f"no peer {args.peer_id} in placement.peers")
-    name = peer_stack_name(tenant.name, args.peer_id)
-    if args.dry_run:
-        print(f"delete {name}")
-        return 0
-    for line in delete_stacks(session.client("cloudformation"), [name]):
-        print(line)
-    return 0
+    tenant, profile, region = _cred(args)
+    return _open().destroy_peer(
+        tenant=tenant,
+        profile=profile,
+        region=region,
+        peer_id=args.peer_id or "",
+        dry_run=args.dry_run,
+        yes=args.yes,
+    )
 
 
 def _cmd_extension_tree() -> int:
@@ -742,137 +513,62 @@ def _cmd_extension_show(args: argparse.Namespace) -> int:
 
 
 def _cmd_state_live(args: argparse.Namespace) -> int:
-    from renglo.operate import format_state_live
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    print(format_state_live(session.client("ssm"), tenant.name), end="")
+    tenant, profile, region = _cred(args)
+    print(_open().state_live(tenant=tenant, profile=profile, region=region), end="")
     return 0
 
 
 def _cmd_email_sender(args: argparse.Namespace) -> int:
-    from renglo.operate import identity_status, ses_account
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    from renglo_ops.target_role import domain_identity_name
-
-    sender = tenant.email_from
-    identity = tenant.email_from
-    if tenant.email_identity == "domain":
-        identity = domain_identity_name(tenant.email_from)
-    sandbox, mode = ses_account(session.client("sesv2"))
-    status = identity_status(session.client("ses"), identity)
-    print(
-        f"from: {sender}  identity: {identity}  "
-        f"verification: {status}  sandbox: {sandbox}  mode: {mode}"
-    )
+    tenant, profile, region = _cred(args)
+    print(_open().email_sender(tenant=tenant, profile=profile, region=region))
     return 0
 
 
 def _cmd_email_verify(args: argparse.Namespace) -> int:
-    from renglo.operate import verify_sender
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    print(verify_sender(session.client("ses"), tenant))
+    tenant, profile, region = _cred(args)
+    print(_open().email_verify(tenant=tenant, profile=profile, region=region))
     return 0
 
 
 def _cmd_email_allow(args: argparse.Namespace) -> int:
-    from renglo.operate import allow_recipient
-
-    _tenant, _profile, _region, session = _operator_clients(args)
-    print(allow_recipient(session.client("ses"), session.client("sesv2"), args.address))
+    _tenant, profile, region = _cred(args)
+    print(_open().email_allow(profile=profile, region=region, address=args.address))
     return 0
 
 
 def _cmd_email_allow_status(args: argparse.Namespace) -> int:
-    from renglo.operate import list_identities, ses_account
-
-    _tenant, _profile, _region, session = _operator_clients(args)
-    sandbox, mode = ses_account(session.client("sesv2"))
-    print(f"sandbox: {sandbox}  mode: {mode}")
-    for name, kind, status in list_identities(session.client("ses")):
-        print(f"  {name:<40} {kind:<8} {status}")
+    _tenant, profile, region = _cred(args)
+    print(_open().email_allow_status(profile=profile, region=region))
     return 0
 
 
-def _admin_pool(args: argparse.Namespace, tenant, session) -> tuple[str, str]:
-    from renglo.operate import console_base, platform_vars
-
-    console = args.console or "production"
-    if console not in {"local", "staging", "production"}:
-        raise RengloOpsError("--console must be local, staging, or production")
-    stage = "staging" if console == "staging" else "production"
-    vars_block = platform_vars(session.client("ssm"), tenant.name, stage)
-    pool = vars_block.get("COGNITO_USERPOOL_ID") or ""
-    if not pool:
-        raise RengloOpsError(f"COGNITO_USERPOOL_ID is missing from platform-vars/{stage}")
-    return pool, console_base(vars_block, console)
-
-
 def _cmd_admin_create(args: argparse.Namespace) -> int:
-    from renglo.operate import admin_setup_url, cognito_admin_create
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    pool, base = _admin_pool(args, tenant, session)
-    action = cognito_admin_create(session.client("cognito-idp"), pool, args.email)
-    print(action)
-    print(admin_setup_url(base, args.email))
+    tenant, profile, region = _cred(args)
+    print(_open().admin_create(tenant=tenant, profile=profile, region=region, email=args.email, console=args.console))
     return 0
 
 
 def _cmd_admin_show(args: argparse.Namespace) -> int:
-    from renglo.operate import cognito_admin_show
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    pool, _base = _admin_pool(args, tenant, session)
-    print(cognito_admin_show(session.client("cognito-idp"), pool, args.email))
+    tenant, profile, region = _cred(args)
+    print(_open().admin_show(tenant=tenant, profile=profile, region=region, email=args.email, console=args.console))
     return 0
 
 
-def _webhook_clients(args: argparse.Namespace):
-    tenant, _profile, _region, session = _operator_clients(args)
-    return tenant, session.client("events"), session.client("ssm")
-
-
 def _cmd_webhook_status(args: argparse.Namespace) -> int:
-    from renglo.webhook import format_webhook_report
-
-    tenant, _profile, _region, session = _operator_clients(args)
-    print(
-        format_webhook_report(
-            session.client("events"),
-            tenant.name,
-            lambda_client=session.client("lambda"),
-            apigw=session.client("apigatewayv2"),
-        )
-    )
+    tenant, profile, region = _cred(args)
+    print(_open().webhook_status(tenant=tenant, profile=profile, region=region))
     return 0
 
 
 def _cmd_webhook_stage(args: argparse.Namespace) -> int:
-    from renglo.operate import platform_vars
-    from renglo.webhook import stage_portfolio
-
-    tenant, events, ssm = _webhook_clients(args)
-    staging = platform_vars(ssm, tenant.name, "staging")
-    production = platform_vars(ssm, tenant.name, "production")
-    print(
-        stage_portfolio(
-            events,
-            env_name=tenant.name,
-            portfolio=args.portfolio,
-            staging_base_url=staging.get("BASE_URL") or "",
-            role_arn=production.get("ROLE_ARN") or staging.get("ROLE_ARN") or "",
-        )
-    )
+    tenant, profile, region = _cred(args)
+    print(_open().webhook_stage(tenant=tenant, profile=profile, region=region, portfolio=args.portfolio))
     return 0
 
 
 def _cmd_webhook_unstage(args: argparse.Namespace) -> int:
-    from renglo.webhook import unstage_portfolio
-
-    tenant, events, _ssm = _webhook_clients(args)
-    print(unstage_portfolio(events, env_name=tenant.name, portfolio=args.portfolio))
+    tenant, profile, region = _cred(args)
+    print(_open().webhook_unstage(tenant=tenant, profile=profile, region=region, portfolio=args.portfolio))
     return 0
 
 
@@ -903,29 +599,54 @@ def _cmd_auth_init(args: argparse.Namespace) -> int:
 
 
 def _cmd_user_invite(args: argparse.Namespace) -> int:
-    from renglo.operate import cognito_id_token, invite_user, platform_vars
+    tenant, profile, region = _cred(args)
+    if args.token and args.api_url:
+        from renglo.operate import invite_user
 
-    tenant, _profile, _region, session = _operator_clients(args)
-    stage = "production"
-    vars_block = platform_vars(session.client("ssm"), tenant.name, stage)
-    api = args.api_url or vars_block.get("BASE_URL") or ""
-    if not api:
-        raise RengloOpsError("pass --api-url or deploy so BASE_URL is in platform-vars")
-    token = args.token
-    if not token:
-        if not args.admin_email or not args.admin_password:
-            raise RengloOpsError("pass --token, or --admin-email and --admin-password")
-        client_id = vars_block.get("COGNITO_APP_CLIENT_ID") or ""
-        if not client_id:
-            raise RengloOpsError("COGNITO_APP_CLIENT_ID is missing from platform-vars/production")
-        token = cognito_id_token(
-            session.client("cognito-idp"),
-            client_id,
-            args.admin_email,
-            args.admin_password,
+        print(invite_user(args.api_url, args.token, args.email, args.team, args.portfolio))
+        return 0
+    print(
+        _open().invite(
+            tenant=tenant,
+            profile=profile,
+            region=region,
+            email=args.email,
+            team=args.team,
+            portfolio=args.portfolio,
+            api_url=args.api_url,
+            token=args.token,
+            admin_email=args.admin_email,
+            admin_password=args.admin_password,
         )
-    print(invite_user(api, token, args.email, args.team, args.portfolio))
+    )
     return 0
+
+
+def _cmd_release(args: argparse.Namespace) -> int:
+    op = _open()
+    if args.release_cmd == "hub":
+        return op.release_hub(dry_run=args.dry_run)
+    if args.release_cmd == "console":
+        return op.release_console(dry_run=args.dry_run)
+    if args.release_cmd == "peer":
+        return op.release_peer(peer_id=args.peer_id, dry_run=args.dry_run)
+    raise RengloOpsError("release command must be hub, console, or peer")
+
+
+def _cmd_grant_developer(args: argparse.Namespace) -> int:
+    print(_open().grant_developer(args.principal))
+    return 0
+
+
+def _cmd_auth_apply(args: argparse.Namespace) -> int:
+    return _open().apply_auth(
+        tenant_id=args.tenant_id,
+        google_client_id=args.google_client_id,
+        google_client_secret=args.google_client_secret,
+        okta_issuer=args.okta_issuer,
+        okta_client_id=args.okta_client_id,
+        okta_client_secret=args.okta_client_secret,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -973,6 +694,27 @@ def main(argv: list[str] | None = None) -> int:
     auth_init.add_argument("--bom", default="", help="BOM repo root (default: resolved tenant)")
     auth_init.add_argument("--force", action="store_true")
     auth_init.add_argument("--dry-run", action="store_true")
+    auth_apply = auth_sub.add_parser("apply", help="Attach Google or Okta on the customer directory")
+    auth_apply.add_argument("--tenant-id", required=True)
+    auth_apply.add_argument("--google-client-id", default="")
+    auth_apply.add_argument("--google-client-secret", default="")
+    auth_apply.add_argument("--okta-issuer", default="")
+    auth_apply.add_argument("--okta-client-id", default="")
+    auth_apply.add_argument("--okta-client-secret", default="")
+
+    release = sub.add_parser("release", help="Publish application code onto the selected cloud")
+    release_sub = release.add_subparsers(dest="release_cmd", required=True)
+    for name in ("hub", "console"):
+        parser_ = release_sub.add_parser(name)
+        parser_.add_argument("--dry-run", action="store_true")
+    release_peer = release_sub.add_parser("peer")
+    release_peer.add_argument("--peer-id", required=True)
+    release_peer.add_argument("--dry-run", action="store_true")
+
+    grant = sub.add_parser("developer")
+    grant_sub = grant.add_subparsers(dest="developer_cmd", required=True)
+    grant_user = grant_sub.add_parser("grant")
+    grant_user.add_argument("principal")
 
     stack = sub.add_parser("stack")
     stack_sub = stack.add_subparsers(dest="stack_cmd")
@@ -1156,6 +898,12 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_check()
         if args.cmd == "auth" and args.auth_cmd == "init":
             return _cmd_auth_init(args)
+        if args.cmd == "auth" and args.auth_cmd == "apply":
+            return _cmd_auth_apply(args)
+        if args.cmd == "release":
+            return _cmd_release(args)
+        if args.cmd == "developer" and args.developer_cmd == "grant":
+            return _cmd_grant_developer(args)
         if args.cmd == "stack" and args.stack_cmd == "deploy":
             return _cmd_stack(args)
         if args.cmd == "stack" and args.stack_cmd == "status":

@@ -7,11 +7,16 @@ from dataclasses import dataclass, field
 _ONLY = "Only the commands in this section."
 
 
+# After the command, before the sentence. Lowercase so it stays out of the way.
+_CLOUDS = {"aws": "aws", "azure": "az", "both": "aws az"}
+_MARK_WIDTH = 6
+
+
 @dataclass(frozen=True)
 class Section:
     topic: str
     title: str
-    commands: list[tuple[str, str]] = field(default_factory=list)
+    commands: list[tuple[str, str, str]] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
 
     def walk(self) -> list[Section]:
@@ -29,77 +34,94 @@ SECTIONS: list[Section] = [
         [
             (
                 "renglo doctor",
-                "Check the BOM, renglo.yaml, CDK, the AWS profile, which jobs are ready, and whether declared peers are deployed.",
+                "Check the BOM, the tenant file, the tools for this cloud, which jobs are ready, and whether declared peers are deployed.",
+                "both",
             ),
             (
                 "renglo init",
                 "Answer a few questions and write renglo.yaml and .renglo/local.yaml.",
+                "both",
             ),
             (
                 "renglo config init",
                 "Write renglo.yaml and .renglo/local.yaml, the same way as renglo init.",
+                "both",
             ),
             (
                 "renglo config check",
                 "Validate renglo.yaml and compare github.repo with this checkout.",
+                "both",
             ),
             (
                 "renglo state show",
                 "Print the tenant document this checkout resolved.",
+                "both",
             ),
             (
                 "renglo status",
-                "Show the tenant file, accounts, release pointer, and AWS profile.",
+                "Show the tenant file, accounts, and release pointer.",
+                "both",
             ),
         ],
     ),
     Section(
         "greenfield",
-        "Stand up AWS for one environment",
+        "Stand up one environment",
         [
             (
                 "renglo doctor",
-                "Check the BOM, renglo.yaml, CDK, the AWS profile, which jobs are ready, and whether declared peers are deployed.",
+                "Check the BOM, the tenant file, the tools for this cloud, which jobs are ready, and whether declared peers are deployed.",
+                "both",
             ),
             (
                 "renglo init",
                 "Answer a few questions and write renglo.yaml and .renglo/local.yaml.",
+                "both",
             ),
             (
                 "renglo config check",
                 "Validate renglo.yaml and compare github.repo with this checkout.",
+                "both",
             ),
             (
                 "renglo status",
-                "Show the tenant file, accounts, release pointer, and AWS profile.",
+                "Show the tenant file, accounts, and release pointer.",
+                "both",
             ),
             (
                 "renglo account bootstrap --dry-run",
-                "Print the CDK bootstrap command for this account.",
+                "Print the account bootstrap and stop.",
+                "both",
             ),
             (
                 "renglo account bootstrap",
-                "Run CDK bootstrap in the account named by renglo.yaml.",
+                "Prepare the account named by renglo.yaml so a deploy can run.",
+                "both",
             ),
             (
                 "renglo stack deploy --dry-run",
-                "Synth the hub stacks and stop before deploy.",
+                "Show the hub deploy and stop before changing anything.",
+                "both",
             ),
             (
                 "renglo stack deploy",
-                "Synth and deploy the hub stacks.",
+                "Deploy the hub.",
+                "both",
             ),
             (
                 "renglo state local-config",
                 "Preview local API and console files under .renglo/local-dev.",
+                "both",
             ),
             (
                 "renglo state local-config --dry-run",
                 "Show those local files without writing them.",
+                "both",
             ),
             (
                 "renglo state local-config --apply",
                 "Write env_config.py, run.sh, and the console env into the product workspace.",
+                "both",
             ),
         ],
     ),
@@ -109,27 +131,33 @@ SECTIONS: list[Section] = [
         [
             (
                 "renglo registry deploy --dry-run",
-                "Synth the publisher stack and stop before deploy.",
+                "Show the publisher deploy and stop.",
+                "both",
             ),
             (
                 "renglo registry deploy",
-                "Deploy the CodeArtifact publisher stack.",
+                "Deploy this publisher's package feed.",
+                "both",
             ),
             (
                 "renglo registry show",
-                "Print publisher stack outputs for the same AWS profile as deploy.",
+                "Print the feed addresses for this publisher.",
+                "both",
             ),
             (
                 "renglo registry check PACKAGE VERSION",
                 "See whether that package version is already in this registry.",
+                "aws",
             ),
             (
                 "renglo publish --dry-run",
-                "Print the build and twine upload for the package in this directory.",
+                "Print the build and upload for the package in this directory.",
+                "both",
             ),
             (
                 "renglo publish",
                 "Build the package in this directory and upload it.",
+                "both",
             ),
         ],
     ),
@@ -140,42 +168,52 @@ SECTIONS: list[Section] = [
             (
                 "renglo state show",
                 "Print the tenant document, including placement.",
+                "both",
             ),
             (
                 "renglo extension tree",
                 "List each extension handle, where it is placed, and its package.",
+                "both",
             ),
             (
                 "renglo extension show HANDLE",
                 "Show one handle: hub or peer, Python package, and npm name.",
+                "both",
             ),
             (
                 "renglo extension workflows check",
                 "Compare each extension publish workflow and package config with renglo-ops.",
+                "both",
             ),
             (
                 "renglo extension workflows sync",
-                "Copy the canonical publish-extension.yml into each extension. Leaves package configs in place.",
+                "Copy the shared publish workflow into each extension. Leaves package configs in place.",
+                "both",
             ),
             (
                 "renglo peer list",
                 "List peers from placement, with compute type and extension handles.",
+                "both",
             ),
             (
                 "renglo peer show PEER",
-                "Show one peer's compute type, stack name, and extension handles.",
+                "Show one peer's compute and the extensions placed on it.",
+                "both",
             ),
             (
                 "renglo peer deploy --peer-id PEER --dry-run",
-                "Synth that peer stack and stop before deploy.",
+                "Show that peer deploy and stop.",
+                "both",
             ),
             (
                 "renglo peer deploy --peer-id PEER",
-                "Synth and deploy that peer stack.",
+                "Deploy that peer.",
+                "both",
             ),
             (
                 "renglo stack deploy",
                 "Deploy the hub after placement changes that the hub must pick up.",
+                "both",
             ),
         ],
     ),
@@ -185,43 +223,53 @@ SECTIONS: list[Section] = [
         [
             (
                 "renglo bom workflows check",
-                "Compare this BOM repo's GitHub Actions files with the bundle in renglo-ops.",
+                "Compare this BOM repo's deploy workflows with the bundle in renglo-ops.",
+                "both",
             ),
             (
                 "renglo bom workflows sync",
-                "Copy canonical deploy.yml, deploy_console.yml, deploy_peers.yml, and helpers from renglo-ops.",
+                "Copy the bundled deploy workflows into this BOM repo.",
+                "both",
             ),
             (
                 "renglo extension workflows check",
                 "Compare each extension publish workflow and package config with renglo-ops.",
+                "both",
             ),
             (
                 "renglo extension workflows sync",
-                "Copy the canonical publish-extension.yml into each extension.",
+                "Copy the shared publish workflow into each extension.",
+                "both",
             ),
             (
                 "renglo wl check",
-                "Compare the *-wl repo workflows, wl_build.py, and package configs with renglo-ops.",
+                "Compare the white-label workflows, build script, and package configs with renglo-ops.",
+                "both",
             ),
             (
                 "renglo wl sync",
-                "Copy canonical white-label workflows and wl_build.py. Leaves package configs in place.",
+                "Copy the shared white-label workflows and build script. Leaves package configs in place.",
+                "both",
             ),
             (
                 "renglo config check",
                 "Validate renglo.yaml and compare github.repo with this checkout.",
+                "both",
             ),
             (
                 "renglo stack deploy",
-                "Synth and deploy the hub stacks.",
+                "Deploy the hub.",
+                "both",
             ),
             (
                 "renglo peer deploy --peer-id PEER",
-                "Synth and deploy that peer stack.",
+                "Deploy that peer.",
+                "both",
             ),
             (
                 "renglo status",
-                "Show the tenant file, accounts, release pointer, and AWS profile.",
+                "Show the tenant file, accounts, and release pointer.",
+                "both",
             ),
         ],
     ),
@@ -232,14 +280,22 @@ SECTIONS: list[Section] = [
             (
                 "renglo auth init",
                 "Write auth/providers.yaml in the BOM repo, with this environment's secret names.",
+                "both",
             ),
             (
                 "renglo auth init --dry-run",
                 "Print the auth/providers.yaml path and stop before writing.",
+                "both",
+            ),
+            (
+                "renglo auth apply --tenant-id TENANT",
+                "Attach Google or Okta on the customer directory.",
+                "azure",
             ),
             (
                 "renglo stack deploy --stack a,b",
-                "Register enabled providers on the user pool and publish the login list.",
+                "Deploy the hub so sign-in providers are attached.",
+                "aws",
             ),
         ],
     ),
@@ -253,35 +309,43 @@ SECTIONS: list[Section] = [
                 [
                     (
                         "renglo status",
-                        "Show the tenant file, accounts, release pointer, and AWS profile.",
+                        "Show the tenant file, accounts, and release pointer.",
+                        "both",
                     ),
                     (
                         "renglo status --live",
-                        "Add CloudFormation stack states and the URLs stored in SSM.",
+                        "Add live resource state and the URLs this environment publishes.",
+                        "aws",
                     ),
                     (
                         "renglo state show",
                         "Print the tenant document this checkout resolved.",
+                        "both",
                     ),
                     (
                         "renglo state live",
-                        "Print the live platform-vars document from SSM.",
+                        "Print the live platform settings for this environment.",
+                        "aws",
                     ),
                     (
                         "renglo stack status",
-                        "Show CloudFormation state for hub stacks A and B.",
+                        "Show whether the hub is deployed.",
+                        "both",
                     ),
                     (
                         "renglo stack status STACK",
-                        "Show CloudFormation state for hub stack a or b.",
+                        "Show whether one part of the hub is deployed.",
+                        "both",
                     ),
                     (
                         "renglo extension tree",
                         "List each extension handle, where it is placed, and its package.",
+                        "both",
                     ),
                     (
                         "renglo extension show HANDLE",
                         "Show one handle: hub or peer, Python package, and npm name.",
+                        "both",
                     ),
                 ],
             ),
@@ -291,27 +355,43 @@ SECTIONS: list[Section] = [
                 [
                     (
                         "renglo account bootstrap",
-                        "Run CDK bootstrap in the account named by renglo.yaml.",
+                        "Prepare the account named by renglo.yaml so a deploy can run.",
+                        "both",
                     ),
                     (
                         "renglo stack deploy --dry-run",
-                        "Synth the hub stacks and stop before deploy.",
+                        "Show the hub deploy and stop before changing anything.",
+                        "both",
                     ),
                     (
                         "renglo stack deploy",
-                        "Synth and deploy hub stacks A and B.",
+                        "Deploy the hub.",
+                        "both",
                     ),
                     (
                         "renglo stack deploy --stack STACK",
-                        "Deploy hub stack a, b, or a,b.",
+                        "Deploy the hub, or one named part of it.",
+                        "both",
                     ),
                     (
                         "renglo stack destroy --stack STACK --dry-run",
-                        "Print the hub stacks that would be deleted.",
+                        "Show the hub resources that would be deleted.",
+                        "both",
                     ),
                     (
                         "renglo stack destroy --stack STACK --yes",
-                        "Delete hub stack a, b, or both.",
+                        "Delete the hub, or one named part of it.",
+                        "both",
+                    ),
+                    (
+                        "renglo release hub",
+                        "Build the hub application and publish it onto the running environment.",
+                        "azure",
+                    ),
+                    (
+                        "renglo release console",
+                        "Build the console and publish it onto the running environment.",
+                        "azure",
                     ),
                 ],
             ),
@@ -322,34 +402,47 @@ SECTIONS: list[Section] = [
                     (
                         "renglo peer list",
                         "List peers from placement, with compute type and extension handles.",
+                        "both",
                     ),
                     (
                         "renglo peer show PEER",
-                        "Show one peer's compute type, stack name, and extension handles.",
+                        "Show one peer's compute and the extensions placed on it.",
+                        "both",
                     ),
                     (
                         "renglo peer status",
-                        "Show CloudFormation state for every peer stack.",
+                        "Show whether each peer is deployed.",
+                        "both",
                     ),
                     (
                         "renglo peer status --peer-id PEER",
-                        "Show CloudFormation state for one peer stack.",
+                        "Show whether one peer is deployed.",
+                        "both",
                     ),
                     (
                         "renglo peer deploy --peer-id PEER --dry-run",
-                        "Synth that peer stack and stop before deploy.",
+                        "Show that peer deploy and stop.",
+                        "both",
                     ),
                     (
                         "renglo peer deploy --peer-id PEER",
-                        "Synth and deploy that peer stack.",
+                        "Deploy that peer.",
+                        "both",
                     ),
                     (
                         "renglo peer destroy --peer-id PEER --dry-run",
-                        "Print the peer stack that would be deleted.",
+                        "Show the peer that would be deleted.",
+                        "both",
                     ),
                     (
                         "renglo peer destroy --peer-id PEER --yes",
-                        "Delete that peer stack.",
+                        "Delete that peer.",
+                        "both",
+                    ),
+                    (
+                        "renglo release peer --peer-id PEER",
+                        "Build that peer and publish it onto the running environment.",
+                        "azure",
                     ),
                 ],
             ),
@@ -359,19 +452,23 @@ SECTIONS: list[Section] = [
                 [
                     (
                         "renglo email sender-status",
-                        "Show sender verification and whether SES is still in the sandbox.",
+                        "Show whether the sender is verified and outbound mail is still limited.",
+                        "aws",
                     ),
                     (
                         "renglo email verify-sender",
-                        "Start SES verification for the From address or its domain.",
+                        "Start verification for the From address or its domain.",
+                        "aws",
                     ),
                     (
                         "renglo email allow ADDRESS",
-                        "Verify a recipient so sandbox SES can deliver to that address.",
+                        "Allow mail to that recipient while outbound mail is still limited.",
+                        "aws",
                     ),
                     (
                         "renglo email allow-status",
-                        "List verified identities and whether the account is still sandboxed.",
+                        "List verified senders and whether outbound mail is still limited.",
+                        "aws",
                     ),
                 ],
             ),
@@ -381,15 +478,18 @@ SECTIONS: list[Section] = [
                 [
                     (
                         "renglo webhook status",
-                        "Show the webhook edge, the callback URL, and whether any portfolio is on staging.",
+                        "Show the callback URL and whether any portfolio is pointed at staging.",
+                        "aws",
                     ),
                     (
                         "renglo webhook stage PORTFOLIO",
                         "Deliver that portfolio's webhooks to the staging API.",
+                        "aws",
                     ),
                     (
                         "renglo webhook unstage PORTFOLIO",
                         "Deliver that portfolio's webhooks to production again.",
+                        "aws",
                     ),
                 ],
             ),
@@ -399,15 +499,23 @@ SECTIONS: list[Section] = [
                 [
                     (
                         "renglo admin create EMAIL",
-                        "Create that Cognito admin and print the console setup link.",
+                        "Create that admin and print the console setup link.",
+                        "aws",
                     ),
                     (
                         "renglo admin show EMAIL",
-                        "Show that Cognito admin's status.",
+                        "Show that admin's status.",
+                        "aws",
                     ),
                     (
                         "renglo user invite EMAIL --team TEAM --portfolio PORTFOLIO",
                         "Invite that person onto a team in a portfolio.",
+                        "aws",
+                    ),
+                    (
+                        "renglo developer grant PRINCIPAL",
+                        "Grant that person access to this environment's resources.",
+                        "azure",
                     ),
                 ],
             ),
@@ -427,7 +535,7 @@ def _index() -> dict[str, Section]:
 _BY_TOPIC = _index()
 
 PATHS: dict[str, list[str]] = {
-    topic: [command for section in item.walk() for command, _blurb in section.commands]
+    topic: [command for section in item.walk() for command, _blurb, _cloud in section.commands]
     for topic, item in _BY_TOPIC.items()
 }
 
@@ -437,12 +545,12 @@ def _width(sections: list[Section], *, include_root_help: bool) -> int:
     for section in sections:
         for item in section.walk():
             names.append(f"renglo help {item.topic}")
-            names.extend(command for command, _blurb in item.commands)
+            names.extend(command for command, _blurb, _cloud in item.commands)
     return max(len(name) for name in names)
 
 
-def _row(command: str, blurb: str, width: int) -> str:
-    return f"  {command:<{width}}  {blurb}"
+def _row(command: str, blurb: str, width: int, mark: str = "") -> str:
+    return f"  {command:<{width}}  {mark:<{_MARK_WIDTH}}  {blurb}"
 
 
 def _render_section(section: Section, width: int, depth: int = 0) -> list[str]:
@@ -450,8 +558,8 @@ def _render_section(section: Section, width: int, depth: int = 0) -> list[str]:
         f"{'  ' * depth}{section.title}",
         _row(f"renglo help {section.topic}", _ONLY, width),
     ]
-    for command, blurb in section.commands:
-        lines.append(_row(command, blurb, width))
+    for command, blurb, cloud in section.commands:
+        lines.append(_row(command, blurb, width, _CLOUDS[cloud]))
     for child in section.sections:
         lines.append("")
         lines.extend(_render_section(child, width, depth + 1))
@@ -475,6 +583,7 @@ def render(topic: str = "") -> str:
         width = _width(SECTIONS, include_root_help=True)
         lines = [
             "renglo — environment control plane",
+            "aws, az, or aws az, after the command.",
             "",
             _row("renglo help", "Every command, grouped by the job you are doing.", width),
             "",
@@ -490,4 +599,6 @@ def render(topic: str = "") -> str:
         lines.extend(_shortcuts())
         return "\n".join(lines) + "\n"
     width = _width([section], include_root_help=False)
-    return "\n".join(_render_section(section, width)) + "\n"
+    lines = ["aws, az, or aws az, after the command.", ""]
+    lines.extend(_render_section(section, width))
+    return "\n".join(lines) + "\n"

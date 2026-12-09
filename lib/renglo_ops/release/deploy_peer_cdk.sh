@@ -100,7 +100,7 @@ if [[ -n "$PEER_ID" ]]; then
 fi
 
 # CDK seed ZipFile is always index.py / index.handler. peer_packager then
-# publishes the real zip and sets Handler to lambda_router.lambda_handler.
+# publishes the real zip and sets Handler to handlers_router.handle.
 # A later CDK deploy resets Handler even when it leaves the zip in place —
 # restore the published entry point when CodeSize shows a real package.
 _aws() {
@@ -124,12 +124,12 @@ _pin_published_handler() {
     echo "  skip handler pin for ${fn} (seed zip, ${size} bytes)"
     return 0
   fi
-  if [[ "$handler" == "lambda_router.lambda_handler" ]]; then
+  if [[ "$handler" == "handlers_router.handle" ]]; then
     echo "  handler already ${handler} (${fn})"
     return 0
   fi
-  echo "+ pin ${fn} handler ${handler} → lambda_router.lambda_handler (zip ${size} bytes)"
-  _aws lambda update-function-configuration --function-name "$fn" --handler lambda_router.lambda_handler >/dev/null
+  echo "+ pin ${fn} handler ${handler} → handlers_router.handle (zip ${size} bytes)"
+  _aws lambda update-function-configuration --function-name "$fn" --handler handlers_router.handle >/dev/null
   _aws lambda wait function-updated --function-name "$fn"
 }
 

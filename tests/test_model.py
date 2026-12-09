@@ -282,6 +282,49 @@ def test_config_init_writes_both_files(tmp_path: Path, monkeypatch, capsys) -> N
     assert find_tenant_file(tmp_path / "console") == tmp_path / "ops" / "acme-bom" / "renglo.yaml"
 
 
+def test_azure_init_asks_for_the_subscription(tmp_path: Path, monkeypatch, capsys) -> None:
+    import sys
+
+    (tmp_path / "console").mkdir()
+    (tmp_path / "dev").mkdir()
+    (tmp_path / "ops" / "arbaz-bom").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLOUD", "azure")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    prompts: list[str] = []
+    answers = iter(
+        [
+            "arbaz",
+            "acmeco/arbaz-bom",
+            "noreply@acme.com",
+            "",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "",
+        ]
+    )
+
+    def answer(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", answer)
+    assert main(["init"]) == 0
+    capsys.readouterr()
+    asked = "\n".join(prompts)
+    assert "Azure subscription id" in asked
+    assert "Azure location" in asked
+    assert "AWS account id" not in asked
+    assert "AWS CLI profile" not in asked
+    tenant = load_tenant(tmp_path / "ops" / "arbaz-bom" / "renglo.yaml")
+    assert tenant.cloud == "azure"
+    assert tenant.accounts["staging"].id == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    assert tenant.accounts["staging"].region == "eastus"
+    local = yaml.safe_load((tmp_path / ".renglo" / "local.yaml").read_text())
+    assert "profile" not in local
+    assert local["region"] == "eastus"
+
+
 def test_config_init_refuses_to_overwrite(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     flags = [
