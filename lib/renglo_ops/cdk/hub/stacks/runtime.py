@@ -14,6 +14,7 @@ from aws_cdk import aws_codebuild as codebuild
 from aws_cdk import aws_codedeploy as codedeploy
 from aws_cdk import aws_ecr as ecr
 from aws_cdk import aws_iam as iam
+from aws_cdk import aws_kms as kms
 from aws_cdk import aws_lambda as aws_lambda
 from aws_cdk import aws_logs as logs
 from aws_cdk import custom_resources as cr
@@ -130,6 +131,7 @@ def _tt_policy_document(
     cognito_user_pool_id: str,
     s3_bucket_name: str,
     ses_identity_arn: str | None = None,
+    data_key_arn: str = "",
 ) -> iam.PolicyDocument:
     handlers_bucket = f"{env_name}-handlers-ecs-{account}"
     backend_repo_name = backend_ecr_repository_name(env_name)
@@ -305,6 +307,28 @@ def _tt_policy_document(
                     f"arn:aws:s3:::{env_name}-peer-*-ecs-{account}/*",
                 ],
             ),
+            iam.PolicyStatement(
+                sid="EnvSecrets",
+                actions=[
+                    "secretsmanager:CreateSecret",
+                    "secretsmanager:PutSecretValue",
+                    "secretsmanager:GetSecretValue",
+                    "secretsmanager:DescribeSecret",
+                    "secretsmanager:DeleteSecret",
+                ],
+                resources=[f"arn:aws:secretsmanager:{region}:{account}:secret:{env_name}/*"],
+            ),
+            *(
+                [
+                    iam.PolicyStatement(
+                        sid="DataKeyEncrypt",
+                        actions=["kms:Encrypt", "kms:Decrypt"],
+                        resources=[data_key_arn],
+                    )
+                ]
+                if data_key_arn
+                else []
+            ),
         ]
     )
 
@@ -469,19 +493,6 @@ def _deploy_permissions_policy(
         )
 
     statements.extend(_codeartifact_read_statements(region, account, package_registry))
-    statements.append(
-        iam.PolicyStatement(
-            sid="EnvSecrets",
-            actions=[
-                "secretsmanager:CreateSecret",
-                "secretsmanager:PutSecretValue",
-                "secretsmanager:GetSecretValue",
-                "secretsmanager:DescribeSecret",
-                "secretsmanager:DeleteSecret",
-            ],
-            resources=[f"arn:aws:secretsmanager:{region}:{account}:secret:{env_name}/*"],
-        )
-    )
     return iam.PolicyDocument(statements=statements)
 
 
@@ -518,6 +529,16 @@ class RuntimeStack(Construct):
         )
         backend_repo.add_lifecycle_rule(max_image_count=10)
 
+        # One key for the environment. Callers bind a portfolio and org in the
+        # encryption context. The alias CDK stores is alias/{env_name}.
+        data_key = kms.Key(
+            self,
+            "DataKey",
+            alias=env_name,
+            enable_key_rotation=True,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
         # --- Tenant IAM policy + role ---
         tt_policy = iam.ManagedPolicy(
             self,
@@ -530,6 +551,7 @@ class RuntimeStack(Construct):
                 cognito_user_pool_id,
                 s3_bucket_name,
                 ses_identity_arn=ses_identity_arn,
+                data_key_arn=data_key.key_arn,
             ),
         )
         tt_role = iam.Role(
@@ -791,6 +813,8 @@ class RuntimeStack(Construct):
         CfnOutput(self, "BackendEcrRepoUri", value=backend_repo.repository_uri)
         CfnOutput(self, "SeedCodeBuildProjectName", value=seed_project.project_name)
         CfnOutput(self, "TenantPolicyArn", value=tt_policy.managed_policy_arn)
+        CfnOutput(self, "DataKeyArn", value=data_key.key_arn)
+        CfnOutput(self, "DataKeyAlias", value=f"alias/{env_name}")
         CfnOutput(self, "TenantRoleArn", value=tt_role.role_arn)
         if self.installer_role is not None:
             CfnOutput(self, "InstallerRoleArn", value=self.installer_role.role_arn)
