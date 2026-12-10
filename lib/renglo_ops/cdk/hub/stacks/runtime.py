@@ -469,6 +469,19 @@ def _deploy_permissions_policy(
         )
 
     statements.extend(_codeartifact_read_statements(region, account, package_registry))
+    statements.append(
+        iam.PolicyStatement(
+            sid="EnvSecrets",
+            actions=[
+                "secretsmanager:CreateSecret",
+                "secretsmanager:PutSecretValue",
+                "secretsmanager:GetSecretValue",
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:DeleteSecret",
+            ],
+            resources=[f"arn:aws:secretsmanager:{region}:{account}:secret:{env_name}/*"],
+        )
+    )
     return iam.PolicyDocument(statements=statements)
 
 
