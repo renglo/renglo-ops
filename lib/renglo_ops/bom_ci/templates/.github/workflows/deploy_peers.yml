@@ -207,6 +207,9 @@ jobs:
           python .github/scripts/require_python_constraints.py "${BOM}" "${CONSTRAINT}"
           mkdir -p wheels
           python -m pip download --no-deps -d wheels -r "${CONSTRAINT}"
+          # Wheels satisfy the lock. The peer zip still reads lambda_router.py
+          # and handlers_config.json from each package sdist.
+          python -m renglo_ops.release download_python_packages "${BOM}" --dest wheels --sdist --no-deps
           mapfile -t PIN_LINES < <(BOM_PATH="${BOM}" python - <<'PY'
           import os
           from pathlib import Path
