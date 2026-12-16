@@ -50,7 +50,24 @@ def test_find_uv_does_not_use_the_python_module() -> None:
     found = find_uv()
     if found is None:
         return
-    assert found.endswith("/uv") or found == "uv"
+    assert Path(found).name in {"uv", "uv.exe"}
+
+
+def test_find_uv_uses_the_interpreter_directory(tmp_path: Path, monkeypatch) -> None:
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    uv = scripts / "uv.exe"
+    uv.write_text("", encoding="utf-8")
+    uv.chmod(0o755)
+    monkeypatch.setattr(
+        "renglo_ops.release.python_constraints.shutil.which",
+        lambda _name: None,
+    )
+    monkeypatch.setattr(
+        "renglo_ops.release.python_constraints.sys.executable",
+        str(scripts / "python.exe"),
+    )
+    assert find_uv() == str(uv)
 
 
 def test_render_is_sorted_and_names_when_it_is_written() -> None:

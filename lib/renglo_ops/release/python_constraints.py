@@ -21,8 +21,12 @@ def find_uv() -> str | None:
     found = shutil.which("uv")
     if found:
         return found
+    interpreter_dir = Path(sys.executable).resolve().parent
     for candidate in (
+        interpreter_dir / "uv",
+        interpreter_dir / "uv.exe",
         Path.home() / ".local" / "bin" / "uv",
+        Path.home() / ".local" / "bin" / "uv.exe",
         Path("/opt/homebrew/bin/uv"),
         Path("/usr/local/bin/uv"),
     ):
