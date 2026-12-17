@@ -178,10 +178,24 @@ def _registry_auth(
     return indexes, "\n".join(npm_lines) + "\n", secrets
 
 
+def _npm_executable() -> str:
+    """Program CreateProcess can start.
+
+    On Windows ``npm`` is ``npm.cmd`` (and PowerShell may surface ``npm.ps1``
+    first). A bare name does not launch either of those.
+    """
+    for name in ("npm.cmd", "npm.exe", "npm"):
+        found = shutil.which(name)
+        if not found or found.lower().endswith(".ps1"):
+            continue
+        return found
+    return "npm"
+
+
 def _npm(args: list[str], *, cwd: Path, secrets: list[str]) -> None:
     try:
         completed = subprocess.run(
-            ["npm", *args],
+            [_npm_executable(), *args],
             cwd=cwd,
             text=True,
             capture_output=True,

@@ -6,6 +6,7 @@ import pytest
 from renglo_ops.model.errors import RengloOpsError
 from renglo_ops.release.compile_console_lock import registries_from_renglo_yaml
 from renglo_ops.release.publish_constraints import (
+    _npm_executable,
     _scrub,
     _write_python_lock,
     console_lock_from_published,
@@ -14,6 +15,18 @@ from renglo_ops.release.publish_constraints import (
     peer_constraints_dest,
     python_lock_text,
 )
+
+
+def test_npm_executable_prefers_cmd_over_powershell(monkeypatch) -> None:
+    def which(name: str) -> str | None:
+        if name == "npm.cmd":
+            return r"C:\Program Files\nodejs\npm.cmd"
+        if name == "npm":
+            return r"C:\Program Files\nodejs\npm.ps1"
+        return None
+
+    monkeypatch.setattr("renglo_ops.release.publish_constraints.shutil.which", which)
+    assert _npm_executable() == r"C:\Program Files\nodejs\npm.cmd"
 
 
 def test_merge_keeps_the_bom_pin_over_the_resolved_one() -> None:
