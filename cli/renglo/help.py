@@ -402,6 +402,28 @@ SECTIONS: list[Section] = [
                 ],
             ),
             Section(
+                "data",
+                "Copy the data and graph tables onto the global indexes",
+                [
+                    (
+                        "renglo data migrate-indexes --copy",
+                        "Copy the old data and graph tables onto the _v2 tables and rebuild slot keys.",
+                    ),
+                    (
+                        "renglo data migrate-indexes --catch-up",
+                        "Copy items written during the first copy, comparing the modified time.",
+                    ),
+                    (
+                        "renglo data migrate-indexes --rewrite",
+                        "Rebuild slot keys for documents that still follow an older index mapping.",
+                    ),
+                    (
+                        "renglo data migrate-indexes --check",
+                        "Print item counts on the old and new tables.",
+                    ),
+                ],
+            ),
+            Section(
                 "people",
                 "Add an admin and invite a user",
                 [

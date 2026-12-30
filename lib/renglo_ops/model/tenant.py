@@ -65,6 +65,8 @@ class Tenant:
     env: dict[str, str] = field(default_factory=dict)
     architecture: str = "x86_64"
     cognito_token_hours: int = 24
+    # v2: new tables. migrating: old tables kept beside the _v2 copies. migrated: runtime reads _v2.
+    storage_layout: str = "v2"
     path: Path | None = None
 
     def account_ids(self) -> set[str]:
@@ -202,6 +204,9 @@ def tenant_from_dict(data: dict[str, Any], *, path: Path | None = None) -> Tenan
     hours = int(defaults.get("cognito_token_hours") or 24)
     if hours < 1 or hours > 24:
         raise RengloOpsError("defaults.cognito_token_hours must be between 1 and 24")
+    storage_layout = str(data.get("storage_layout") or "v2").strip()
+    if storage_layout not in ("v2", "migrating", "migrated"):
+        raise RengloOpsError("storage_layout must be v2, migrating, or migrated")
     return Tenant(
         name=name,
         github_repo=repo,
@@ -223,6 +228,7 @@ def tenant_from_dict(data: dict[str, Any], *, path: Path | None = None) -> Tenan
         env={str(key): str(value) for key, value in env.items()},
         architecture=str(defaults.get("architecture") or "x86_64").strip() or "x86_64",
         cognito_token_hours=hours,
+        storage_layout=storage_layout,
         path=path,
     )
 
@@ -267,6 +273,7 @@ def tenant_to_dict(tenant: Tenant) -> dict[str, Any]:
         "packages": tenant.packages,
         "release": {"bom": tenant.release_bom, "console": tenant.release_console},
         "env": tenant.env,
+        "storage_layout": tenant.storage_layout,
         "defaults": {
             "architecture": tenant.architecture,
             "cognito_token_hours": tenant.cognito_token_hours,

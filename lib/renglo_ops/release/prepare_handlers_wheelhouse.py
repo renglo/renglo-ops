@@ -46,7 +46,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     import tomli as tomllib  # type: ignore
 
-from stage_extension_blueprints import stage_extension_blueprints
+from stage_extension_blueprints import has_policies, stage_extension_blueprints
 
 _SDIST_RE = re.compile(
     r"^(?P<name>[A-Za-z0-9_.+-]+)-(?P<version>[0-9][^/]*)\.(?:tar\.gz|zip)$",
@@ -113,6 +113,7 @@ def _build_local_package(package_dir: Path, wheelhouse: Path) -> str:
     extension_root = package_dir.parent
     src_blueprints = extension_root / "blueprints"
     has_blueprints = src_blueprints.is_dir() and any(src_blueprints.glob("*.json"))
+    needs_staging = has_blueprints or has_policies(extension_root)
 
     with tempfile.TemporaryDirectory(prefix="handlers-prepare-") as raw:
         work = Path(raw) / extension_root.name
@@ -124,8 +125,9 @@ def _build_local_package(package_dir: Path, wheelhouse: Path) -> str:
                 "*.egg-info", "build", "dist", "__pycache__", ".pytest_cache"
             ),
         )
-        if has_blueprints:
-            shutil.copytree(src_blueprints, work / "blueprints")
+        if needs_staging:
+            if has_blueprints:
+                shutil.copytree(src_blueprints, work / "blueprints")
             staged = stage_extension_blueprints(extension_root=work)
             if staged:
                 print(f"  staged blueprints -> {staged}")

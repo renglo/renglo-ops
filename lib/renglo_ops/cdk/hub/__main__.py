@@ -100,6 +100,7 @@ def main() -> None:
         package_registry=validate_package_registry(cfg["package_registry"]),
         auth_providers=provider_catalog.external_enabled(),
         namespace=tenant.namespace,
+        storage_layout=tenant.storage_layout,
     )
     extension_path = os.environ.get("RENGLO_EXTENSION_PATH", "").strip()
     extension_folder = None
@@ -137,6 +138,7 @@ def main() -> None:
         hub_actions_specs=hub_actions,
         auth_providers=provider_catalog.public_json(),
         namespace=tenant.namespace,
+        data_table=f"{env_name}_data" + ("_v2" if tenant.storage_layout == "migrated" else ""),
         platform_env=dict(tenant.env),
         runtime_env=dict(tenant.env),
     )

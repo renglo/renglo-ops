@@ -39,9 +39,11 @@ class WebhookIngressStack(Construct):
         api_base_url: str,
         tenant_role_arn: str,
         namespace: str = "",
+        data_table: str = "",
         **kwargs: Any,
     ) -> None:
         super().__init__(scope, construct_id, **kwargs)
+        data_table = data_table or f"{env_name}_data"
 
         self.secret = secretsmanager.Secret(
             self,
@@ -76,7 +78,7 @@ class WebhookIngressStack(Construct):
         lambda_role.add_to_policy(
             iam.PolicyStatement(
                 actions=["dynamodb:GetItem"],
-                resources=[f"arn:aws:dynamodb:{aws_region}:{aws_account}:table/{env_name}_data"],
+                resources=[f"arn:aws:dynamodb:{aws_region}:{aws_account}:table/{data_table}"],
             )
         )
 
@@ -92,7 +94,7 @@ class WebhookIngressStack(Construct):
             memory_size=128,
             environment={
                 "ENVIRONMENT": env_name,
-                "DYNAMODB_DATA_TABLE": f"{env_name}_data",
+                "DYNAMODB_DATA_TABLE": data_table,
                 "EVENT_BUS_NAME": "default",
             },
         )

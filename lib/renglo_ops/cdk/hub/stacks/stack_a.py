@@ -33,6 +33,7 @@ class StackA(Stack):
         package_registry: dict | None = None,
         auth_providers: list | None = None,
         namespace: str = "",
+        storage_layout: str = "v2",
         **kwargs,
     ) -> None:
         super().__init__(
@@ -67,6 +68,7 @@ class StackA(Stack):
             env_name=env_name,
             aws_account=aws_account,
             aws_region=aws_region,
+            layout=storage_layout,
         )
         console = ConsoleStack(
             self,

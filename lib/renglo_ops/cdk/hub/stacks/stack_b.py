@@ -60,6 +60,7 @@ class StackB(Stack):
         hub_actions_specs: list[ExtensionActionsSpec] | None = None,
         auth_providers: str = "[]",
         namespace: str = "",
+        data_table: str = "",
         platform_env: dict[str, Any] | None = None,
         runtime_env: dict[str, Any] | None = None,
         **kwargs,
@@ -103,6 +104,7 @@ class StackB(Stack):
             api_base_url=rest_url,
             tenant_role_arn=tt_role_arn,
             namespace=namespace,
+            data_table=data_table,
         )
         self.webhook = webhook
 

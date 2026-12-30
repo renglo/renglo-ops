@@ -102,15 +102,18 @@ def lambda_arn(region: str, account: str, function_name: MapValue) -> str:
 
 
 def dynamodb_vars(env_name: str) -> dict[str, str]:
+    from renglo_ops.storage_layout import current_layout, table_suffix
+
+    suffix = table_suffix(current_layout())
     return {
         "DYNAMODB_ENTITY_TABLE": f"{env_name}_entities",
         "DYNAMODB_BLUEPRINT_TABLE": f"{env_name}_blueprints",
-        "DYNAMODB_RINGDATA_TABLE": f"{env_name}_data",
+        "DYNAMODB_RINGDATA_TABLE": f"{env_name}_data{suffix}",
         "DYNAMODB_REL_TABLE": f"{env_name}_rel",
         "DYNAMODB_CHAT_TABLE": f"{env_name}_chat",
         "DYNAMODB_SESSION_TABLE": f"{env_name}_session",
         "DYNAMODB_SEARCH_TABLE": f"{env_name}_search",
-        "DYNAMODB_GRAPH_TABLE": f"{env_name}_graph",
+        "DYNAMODB_GRAPH_TABLE": f"{env_name}_graph{suffix}",
         "DYNAMODB_TIMESERIES_TABLE": f"{env_name}_timeseries",
     }
 
