@@ -19,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from stage_extension_blueprints import stage_extension_blueprints
+from stage_extension_blueprints import has_policies, stage_extension_blueprints
 
 
 def _is_python_package(path: Path) -> bool:
@@ -100,12 +100,9 @@ def _install_local_package(pkg: Path) -> None:
     """
     extension_root = pkg.parent
     src_blueprints = extension_root / "blueprints"
-    has_blueprints = (
-        pkg.parent.name != "dev"
-        and src_blueprints.is_dir()
-        and any(src_blueprints.glob("*.json"))
-    )
-    if not has_blueprints:
+    has_blueprints = src_blueprints.is_dir() and any(src_blueprints.glob("*.json"))
+    needs_staging = pkg.parent.name != "dev" and (has_blueprints or has_policies(extension_root))
+    if not needs_staging:
         _pip_install(pkg)
         return
 
@@ -117,7 +114,8 @@ def _install_local_package(pkg: Path) -> None:
             dest_pkg,
             ignore=shutil.ignore_patterns("*.egg-info", "build", "dist", "__pycache__"),
         )
-        shutil.copytree(src_blueprints, work / "blueprints")
+        if has_blueprints:
+            shutil.copytree(src_blueprints, work / "blueprints")
         staged = stage_extension_blueprints(extension_root=work)
         if staged:
             print(f"  staged blueprints -> {staged}")

@@ -147,6 +147,7 @@ The file is rejected without these, which is why `init` asks for all four:
 | `placement.hub`, `placement.peers` | 3 | Whether each handle runs on the hub or on a named peer |
 | `github.owner_id`, `github.repo_id` | 1 | Immutable GitHub subjects. Stack deploy records them before it creates the OIDC role |
 | `release.bom`, `release.console` | 4 | Pins the pipeline deploys |
+| `storage_layout` | operate | `v2` for a new environment, `migrating` while the old tables are copied, `migrated` after the runtime switches to the `_v2` tables |
 
 ### What `init` writes
 

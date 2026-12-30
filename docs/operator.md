@@ -160,3 +160,25 @@ Pool lookup: user status and whether the user is enabled. `absent` when the pool
 
 Authenticate with `--token` (a Cognito id token) or with `--admin-email` and `--admin-password`. The password path uses `USER_PASSWORD_AUTH` against `COGNITO_APP_CLIENT_ID`. The app client must allow that flow.
 
+## Move the data and graph tables to global indexes
+
+An environment that already has `{env}_data` and `{env}_graph` keeps those tables until the copy is verified. Set `storage_layout` in `renglo.yaml`:
+
+| Value | What the deploy does | What the runtime reads |
+| --- | --- | --- |
+| `v2` | Creates `{env}_data` and `{env}_graph` with the new indexes. Use this for a new environment. | Those tables |
+| `migrating` | Keeps the old tables and adds `{env}_data_v2` and `{env}_graph_v2`. | The old tables |
+| `migrated` | Keeps both pairs. | The `_v2` tables |
+
+Cutover:
+
+1. Set `storage_layout: migrating` and deploy stack A. The old tables stay, and the `_v2` tables are created empty.
+2. Run `renglo data migrate-indexes --copy`. It rewrites each data key to `irn:data:{app}:{instance}:{schema}` and the document id, rebuilds the slot keys from the schema, copies graph edges, and prints schemas whose old index cannot be converted.
+3. Stop writes briefly.
+4. Run `renglo data migrate-indexes --catch-up`. It copies items whose `modified` time is newer than the copy already stored.
+5. Run `renglo data migrate-indexes --check` and confirm the counts match.
+6. Set `storage_layout: migrated`, deploy the code that reads the new keys, and deploy the stack so the runtime table names switch to `_v2`.
+7. Keep the old tables until the new ones are verified. After an index change, `renglo data migrate-indexes --rewrite` rebuilds slot keys for documents that still follow an older mapping. `--schema` and `--version` limit that rewrite.
+
+A new environment leaves `storage_layout` at `v2` and never uses the `_v2` suffix.
+

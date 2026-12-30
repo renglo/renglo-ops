@@ -94,7 +94,9 @@ jobs:
             --repository "$REPO"
           # Repo-root blueprints/ stays out of the package tree. After the
           # build, those JSON files are added onto the wheel at
-          # <import>/blueprints/ so an install can find them.
+          # <import>/blueprints/ so an install can find them. The policy
+          # manifest package/policies_config.json goes the same way, to
+          # <import>/policies_config.json.
           python -m build package
           python3 <<'PY'
           import base64
@@ -106,8 +108,9 @@ jobs:
 
           root = Path(".")
           files = sorted((root / "blueprints").glob("*.json")) if (root / "blueprints").is_dir() else []
-          if not files:
-              print("No repo-root blueprints/*.json; skipping wheel stage")
+          manifest = root / "package" / "policies_config.json"
+          if not files and not manifest.is_file():
+              print("No repo-root blueprints/*.json or package/policies_config.json; skipping wheel stage")
               raise SystemExit(0)
           wheels = sorted((root / "package" / "dist").glob("*.whl"))
           if not wheels:
@@ -140,6 +143,10 @@ jobs:
               arc = f"{import_name}/blueprints/{path.name}"
               payload[arc] = path.read_bytes()
               staged.append(arc)
+          if manifest.is_file():
+              arc = f"{import_name}/policies_config.json"
+              payload[arc] = manifest.read_bytes()
+              staged.append(arc)
           buffer = io.StringIO()
           writer = csv.writer(buffer, lineterminator="\n")
           for arc in sorted(payload):
@@ -153,7 +160,7 @@ jobs:
                   zf.writestr(arc, payload[arc])
               zf.writestr(record_name, record)
           tmp.replace(wheel_path)
-          print(f"Staged {len(staged)} blueprint(s) onto {wheel_path.name}")
+          print(f"Staged {len(staged)} file(s) onto {wheel_path.name}")
           PY
           twine upload --repository codeartifact package/dist/*
 

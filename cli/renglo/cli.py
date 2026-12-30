@@ -819,6 +819,25 @@ def _admin_pool(args: argparse.Namespace, tenant, session) -> tuple[str, str]:
     return pool, console_base(vars_block, console)
 
 
+def _cmd_migrate_indexes(args: argparse.Namespace) -> int:
+    from renglo_ops.migrate_indexes import migrate_indexes
+
+    tenant, _profile, _region, session = _operator_clients(args)
+    steps = args.copy or args.catch_up or args.rewrite or args.check
+    for line in migrate_indexes(
+        session,
+        tenant.name,
+        copy=args.copy or not steps,
+        catch_up=args.catch_up,
+        rewrite=args.rewrite,
+        check=args.check or not steps,
+        schema=args.schema,
+        version=args.version,
+    ):
+        print(line)
+    return 0
+
+
 def _cmd_admin_create(args: argparse.Namespace) -> int:
     from renglo.operate import admin_setup_url, cognito_admin_create
 
@@ -1065,6 +1084,18 @@ def main(argv: list[str] | None = None) -> int:
     webhook_unstage = webhook_sub.add_parser("unstage")
     webhook_unstage.add_argument("portfolio")
 
+    data = sub.add_parser("data", help="Copy and check the data and graph tables")
+    data_sub = data.add_subparsers(dest="data_cmd")
+    migrate = data_sub.add_parser("migrate-indexes", help="Copy old tables onto the global-index tables")
+    migrate.add_argument("--copy", action="store_true")
+    migrate.add_argument("--catch-up", action="store_true")
+    migrate.add_argument("--rewrite", action="store_true")
+    migrate.add_argument("--check", action="store_true")
+    migrate.add_argument("--schema", default="")
+    migrate.add_argument("--version", default="")
+    migrate.add_argument("--profile", default="")
+    migrate.add_argument("--region", default="")
+
     admin = sub.add_parser("admin")
     admin_sub = admin.add_subparsers(dest="admin_cmd")
     admin_create = admin_sub.add_parser("create")
@@ -1271,6 +1302,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_webhook_unstage(args)
         if args.cmd == "webhook":
             raise RengloOpsError("pass status, stage PORTFOLIO, or unstage PORTFOLIO")
+        if args.cmd == "data" and args.data_cmd == "migrate-indexes":
+            return _cmd_migrate_indexes(args)
         if args.cmd == "admin" and args.admin_cmd == "create":
             return _cmd_admin_create(args)
         if args.cmd == "admin" and args.admin_cmd == "show":

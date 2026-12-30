@@ -289,7 +289,8 @@ _LAMBDA_ACTIONS = [
 ]
 
 _TABLES = ("blueprints", "entities", "rel", "chat", "session", "search", "data", "graph", "timeseries")
-_DATA_INDEXES = ("geo_index", "path_index", "time_index")
+_DATA_INDEXES = ("index_a", "index_b", "index_c", "index_d", "index_e")
+_LEGACY_DATA_INDEXES = ("geo_index", "path_index", "time_index")
 
 
 def require_env_name(env_name: str) -> str:
@@ -464,11 +465,39 @@ def _permissions_document(
         "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
         "arn:aws:iam::aws:policy/service-role/AWSCodeDeployRoleForLambda",
     ]
-    tables = [f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_{suffix}" for suffix in _TABLES]
+    from renglo_ops.storage_layout import current_layout
+
+    layout = current_layout()
+    live = "_v2" if layout == "migrated" else ""
+    tables = [
+        f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_{suffix}"
+        for suffix in _TABLES
+        if suffix not in ("data", "graph")
+    ]
     tables.extend(
-        f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_data/index/{index}" for index in _DATA_INDEXES
+        f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_{kind}{live}" for kind in ("data", "graph")
     )
-    tables.append(f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_graph/index/backward_index")
+    tables.extend(
+        f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_data{live}/index/{index}" for index in _DATA_INDEXES
+    )
+    tables.append(f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_graph{live}/index/backward_index")
+    if layout in ("migrating", "migrated"):
+        # The migration copies from the old tables, and keeps them until they are retired.
+        tables.extend(f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_{kind}" for kind in ("data", "graph"))
+        tables.extend(
+            f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_data/index/{index}"
+            for index in _LEGACY_DATA_INDEXES
+        )
+        tables.append(f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_graph/index/backward_index")
+        if layout == "migrating":
+            tables.extend(
+                f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_{kind}_v2" for kind in ("data", "graph")
+            )
+            tables.extend(
+                f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_data_v2/index/{index}"
+                for index in _DATA_INDEXES
+            )
+            tables.append(f"arn:aws:dynamodb:{region_name}:{account}:table/{name}_graph_v2/index/backward_index")
     function_names = [f"{name}-webhook-edge", f"{name}-auth-pre-signup"]
     function_names.extend(f"{name}-backend-{item}" for item in stages)
     function_arns = [f"arn:aws:lambda:{region_name}:{account}:function:{item}" for item in function_names]

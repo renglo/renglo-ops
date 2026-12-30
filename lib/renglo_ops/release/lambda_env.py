@@ -136,16 +136,19 @@ def filter_lambda_env(
 
 def tenant_dynamodb_vars(env_name: str) -> dict[str, str]:
     """Table names are `{env}_*` — same mapping as bootstrap config_builder."""
+    from renglo_ops.storage_layout import current_layout, table_suffix
+
     prefix = env_name.strip()
+    suffix = table_suffix(current_layout())
     return {
         "DYNAMODB_ENTITY_TABLE": f"{prefix}_entities",
         "DYNAMODB_BLUEPRINT_TABLE": f"{prefix}_blueprints",
-        "DYNAMODB_RINGDATA_TABLE": f"{prefix}_data",
+        "DYNAMODB_RINGDATA_TABLE": f"{prefix}_data{suffix}",
         "DYNAMODB_REL_TABLE": f"{prefix}_rel",
         "DYNAMODB_CHAT_TABLE": f"{prefix}_chat",
         "DYNAMODB_SESSION_TABLE": f"{prefix}_session",
         "DYNAMODB_SEARCH_TABLE": f"{prefix}_search",
-        "DYNAMODB_GRAPH_TABLE": f"{prefix}_graph",
+        "DYNAMODB_GRAPH_TABLE": f"{prefix}_graph{suffix}",
         "DYNAMODB_TIMESERIES_TABLE": f"{prefix}_timeseries",
     }
 

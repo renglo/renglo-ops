@@ -84,8 +84,8 @@ def _load_config_value(portfolio: str, *, config_org: str, config_ring: str, con
         dynamodb = boto3.resource("dynamodb")
         table = dynamodb.Table(DATA_TABLE)
         key = {
-            "portfolio_index": f"irn:data:{portfolio}",
-            "doc_index": f"{config_org}:{config_ring}:{SINGLETON_ID}",
+            "portfolio_index": f"irn:data:{portfolio}:{config_org}:{config_ring}",
+            "doc_index": SINGLETON_ID,
         }
         item = table.get_item(Key=key).get("Item") or {}
         attrs = item.get("attributes") or {}
